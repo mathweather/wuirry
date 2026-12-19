@@ -121,7 +121,7 @@ const WR = (() => {
     LANE: 3.5, XMAX: 4.7, LAT: 6.5, LAT_ACC: 28,
     P: 430, R: 400, G: 3.2, TB: 55, D: 3.0, WOB: 9, BUMP: 28,
     FLIP: 90, LIFT: 0.5,
-    CAR_RATIO: 0.5, SCALE: 4, SPAWN_AHEAD: 190, FIRST_CAR: 100, REACT: 0.7,
+    CAR_RATIO: 0.5, SCALE: 5.5, SPAWN_AHEAD: 260, FIRST_CAR: 100, REACT: 0.7,
     MEDALS: [100, 300, 500, 1000, 2000],
     BIKE_LEN: 1.45, BIKE_HW: 0.38,
     ZONES: { red1: 12, yel1: 28, yel2: 62, red2: 78 }
@@ -314,10 +314,20 @@ const Snd = {
       const len = ac.sampleRate | 0; const b = ac.createBuffer(1, len, ac.sampleRate); const d = b.getChannelData(0);
       for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
       this.noise = b;
+      // 風を切る音（ずっと流しておき、速さで大きさを変える）
+      const ws = ac.createBufferSource(); ws.buffer = b; ws.loop = true;
+      const wf = ac.createBiquadFilter(); wf.type = 'bandpass'; wf.frequency.value = 900; wf.Q.value = 0.7;
+      const wg = ac.createGain(); wg.gain.value = 0; ws.connect(wf); wf.connect(wg); wg.connect(this.master); ws.start();
+      this.wind = { g: wg, f: wf };
       setInterval(() => this.sched(), 50);
     } catch (e) { this.ac = null; }
   },
   setOn(v) { this.on = v; if (this.master) this.master.gain.setTargetAtTime(v ? 0.55 : 0, this.ac.currentTime, 0.05); },
+  windSet(k) {
+    if (!this.wind) return; const t = this.ac.currentTime;
+    this.wind.g.gain.setTargetAtTime(0.03 + 0.06 * k, t, 0.15); this.wind.f.frequency.setTargetAtTime(700 + 900 * k, t, 0.2);
+  },
+  windOff() { if (this.wind) this.wind.g.gain.setTargetAtTime(0, this.ac.currentTime, 0.3); },
   engine(freq, vol) {
     if (!this.eng) return; const t = this.ac.currentTime;
     this.eng.o1.frequency.setTargetAtTime(freq, t, 0.04); this.eng.o2.frequency.setTargetAtTime(freq / 2, t, 0.04);
@@ -693,26 +703,52 @@ function drawRail(x, z, len, E) {
   fillPoly([[x, 0, z], [x, 0, z + len], [x, 0.9, z + len], [x, 0.9, z]], shade([170, 172, 170], 0.9, d));
   fillPoly([[x, 0.9, z], [x, 0.9, z + len], [x, 1.05, z + len], [x, 1.05, z]], shade([214, 216, 214], 1, d));
 }
+// 高速道路の案内標識（左＝出口、右＝この先の行き先）
+const SIGNS = [
+  { exit: ['新宿', 'Shinjuku'], dirs: [['渋谷', 'Shibuya', 3], ['横浜', 'Yokohama', 28]] },
+  { exit: ['品川', 'Shinagawa'], dirs: [['川崎', 'Kawasaki', 9], ['横浜', 'Yokohama', 21]] },
+  { exit: ['川崎', 'Kawasaki'], dirs: [['横浜', 'Yokohama', 12], ['横須賀', 'Yokosuka', 36]] },
+  { exit: ['みなとみらい', 'Minatomirai'], dirs: [['横浜', 'Yokohama', 3], ['鎌倉', 'Kamakura', 22]] },
+  { exit: ['池袋', 'Ikebukuro'], dirs: [['浦和', 'Urawa', 12], ['大宮', 'Omiya', 18]] },
+  { exit: ['銀座', 'Ginza'], dirs: [['幕張', 'Makuhari', 24], ['千葉', 'Chiba', 33]] }
+];
 function drawGantry(z, idx, E) {
-  const metal = [150, 156, 164], green = [24, 112, 70];
+  const metal = [150, 156, 164], green = [18, 110, 72], white = [240, 244, 240];
   for (const x of [-6.6, 6.6]) drawBeam([x, 0, z], [x, 7.4, z], 0.3, metal);
-  drawBox(makeTf([0, 0, z], 0, 0, 0), -6.6, 6.6, 7.2, 7.55, -0.15, 0.15, metal);
   const tf = makeTf([0, 0, z], 0, 0, 0);
-  drawBox(tf, 0.4, 6.0, 4.9, 7.25, -0.32, -0.2, green);
-  drawBox(tf, -6.0, -0.4, 4.9, 7.25, -0.32, -0.2, green);
-  const names = [['みなと', 'さくら'], ['ひかり', 'そら'], ['あおば', 'ほし'], ['かぜ', 'つばさ']][idx % 4];
-  const q = tc([0, 6.1, z - 0.35]);
-  if (q[2] > 0.5 && q[2] < 150 && V.cam.z < z) {
-    const ctx = V.ctx, fs = 0.75 * V.F / q[2];
-    if (fs < 4) return;
-    ctx.fillStyle = shade([255, 255, 255], 1, q[2]); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-    ctx.font = `bold ${fs}px sans-serif`;
-    const pl = pj(tc([-3.2, 6.45, z - 0.35])), pr = pj(tc([3.2, 6.45, z - 0.35]));
-    ctx.fillText(names[0], pl[0], pl[1]); ctx.fillText(names[1], pr[0], pr[1]);
-    ctx.font = `bold ${fs * 0.7}px sans-serif`;
-    const ql = pj(tc([-3.2, 5.5, z - 0.35])), qr = pj(tc([3.2, 5.5, z - 0.35]));
-    ctx.fillText(`← ${2 + idx % 5}km`, ql[0], ql[1]); ctx.fillText(`${3 + idx % 4}km →`, qr[0], qr[1]);
+  drawBox(tf, -6.6, 6.6, 7.35, 7.6, -0.15, 0.15, metal);
+  for (const [x0, x1] of [[0.3, 6.1], [-6.1, -0.3]]) {
+    drawBox(tf, x0, x1, 4.75, 7.3, -0.34, -0.2, white);
+    drawBox(tf, x0 + 0.08, x1 - 0.08, 4.83, 7.22, -0.37, -0.33, green);
   }
+  const q = tc([0, 6.1, z - 0.4]);
+  if (!(q[2] > 0.5 && q[2] < 170 && V.cam.z < z)) return;
+  const ctx = V.ctx, zz = z - 0.4, sg = SIGNS[idx % SIGNS.length];
+  const txt = (s, x, y, h, align, col, weight) => {
+    const qq = tc([x, y, zz]); if (qq[2] < 0.5) return;
+    const fs = h * V.F / qq[2]; if (fs < 3) return;
+    const p = pj(qq);
+    ctx.font = `${weight || 'bold'} ${fs}px sans-serif`; ctx.textAlign = align; ctx.textBaseline = 'middle';
+    ctx.fillStyle = col || shade([255, 255, 255], 1, qq[2]); ctx.fillText(s, p[0], p[1]);
+  };
+  // 左：出口
+  const yq = tc([-5.6, 6.85, zz]);
+  if (yq[2] > 0.5) {
+    const a = pj(yq), b = pj(tc([-4.1, 6.45, zz]));
+    ctx.fillStyle = shade([250, 205, 40], 1, yq[2]); ctx.fillRect(a[0], a[1], b[0] - a[0], b[1] - a[1]);
+  }
+  txt('出口', -4.85, 6.65, 0.32, 'center', shade([20, 20, 20], 1, q[2]));
+  txt(sg.exit[0], -3.2, 6.0, sg.exit[0].length > 4 ? 0.62 : 0.78, 'center');
+  txt(sg.exit[1], -3.2, 5.3, 0.34, 'center', null, '600');
+  txt('1km', -0.8, 6.85, 0.32, 'right');
+  // 右：行き先と距離
+  txt('↑', 0.95, 6.05, 1.1, 'center');
+  sg.dirs.forEach(([kj, ro, km], i) => {
+    const y = 6.75 - i * 1.1;
+    txt(kj, 1.7, y, 0.56, 'left');
+    txt(ro, 1.7, y - 0.45, 0.26, 'left', null, '600');
+    txt(km + 'km', 5.85, y - 0.1, 0.42, 'right');
+  });
 }
 function drawSign(x, z, label, E) {
   const tf = makeTf([x, 0, z], 0, 0, 0);
@@ -927,9 +963,9 @@ function renderWorld(sc) {
       add([x, 1, z], () => drawStreetTree(x, z, s, E));
     }
     for (let k = Math.floor(zA / 8); k <= (pz + 140) / 8; k++) { const z = k * 8, x = side * 6.1; add([x, 0.6, z + 4], () => drawRail(x, z, 8, E)); }
-    for (let k = Math.floor(zA / 40); k <= zB / 40; k++) { const z = k * 40 + (side > 0 ? 20 : 0), x = side * 6.5; add([x, 3, z], () => drawLight(x, z, side, E)); }
+    for (let k = Math.floor(zA / 26); k <= zB / 26; k++) { const z = k * 26 + (side > 0 ? 13 : 0), x = side * 6.5; add([x, 3, z], () => drawLight(x, z, side, E)); }
   }
-  for (let k = Math.floor(zA / 260); k <= (pz + 230) / 260; k++) { const z = k * 260 + 130; add([0, 6, z], () => drawGantry(z, Math.abs(k), E)); }
+  for (let k = Math.floor(zA / 260); k <= (pz + 300) / 260; k++) { const z = k * 260 + 130; add([0, 6, z], () => drawGantry(z, Math.abs(k), E)); }
   if (sc.lifted) {
     for (let k = Math.max(1, Math.floor((zA - sc.startZ) / (100 * C.SCALE))); sc.startZ + k * 100 * C.SCALE <= zB; k++) {
       const z = sc.startZ + k * 100 * C.SCALE; add([6.9, 1.5, z], () => drawSign(6.9, z, (k * 100) + 'm', E));
@@ -944,9 +980,12 @@ function renderWorld(sc) {
   for (const it of items) it[1]();
   return E;
 }
-function normalCamera(px, pz, camX) {
+function normalCamera(px, pz, camX, sk) {
+  // sk = 速さの度合い（0〜1）。速いほど視野が広がり、細かく振動する
+  sk = sk || 0; const t = performance.now() / 1000, vib = (0.006 + 0.016 * sk);
   V.W = W; V.H = H; V.F = Math.min(W * 0.95, H * 0.85); V.ctx = mainCtx;
-  setCamera(camX, 2.0, pz - 2.7, 0, 10 * RAD);
+  V.F *= 0.92 - 0.14 * sk;
+  setCamera(camX + Math.sin(t * 53) * vib, 2.0 + Math.sin(t * 41) * vib + Math.sin(t * 89) * vib * 0.6, pz - 2.4, 0, 10 * RAD);
 }
 
 // ---------- ゲームの進行 ----------
@@ -973,7 +1012,7 @@ function startRun() {
   mode = 'play'; show(null);
   Snd.init(); Snd.bgmStart();
 }
-function goTitle() { mode = 'title'; run = null; crash = null; Snd.bgmStop(); Snd.engine(50, 0); refreshTitle(); show('title'); }
+function goTitle() { mode = 'title'; run = null; crash = null; Snd.bgmStop(); Snd.windOff(); Snd.engine(50, 0); refreshTitle(); show('title'); }
 
 function readInput() {
   let steer = 0;
@@ -986,7 +1025,7 @@ function readInput() {
 }
 
 function update(dt) {
-  if (mode === 'title' || mode === 'howto' || mode === 'custom') { titleZ += 36 * dt; return; }
+  if (mode === 'title' || mode === 'howto' || mode === 'custom') { titleZ += 50 * dt; return; }
   if (mode === 'play') {
     const inp = readInput();
     const n = Math.ceil(dt / (1 / 120)), h = dt / n;
@@ -997,6 +1036,7 @@ function update(dt) {
     }
     camX += (run.px * 0.75 - camX) * Math.min(1, dt * 5);
     Snd.engine(55 + run.speed / C.SCALE * 2.5 + run.theta * 1.3, run.lifted ? 0.07 : 0.05);
+    Snd.windSet(clamp((run.speed / C.SCALE - 8) / 12, 0, 1));
     if (tut) {
       tut.t += dt;
       if (tut.step === 0 && run.lifted) { tut.step = 1; tut.t = 0; }
@@ -1043,7 +1083,7 @@ function startCrash() {
   if (crash.newBest) store.best = dist;
   store.tutorialDone = true; tut = null;
   saveStore();
-  mode = 'crash'; Snd.bgmStop(); Snd.crash();
+  mode = 'crash'; Snd.bgmStop(); Snd.windOff(); Snd.crash();
 }
 function crashBike(u) {
   const c = crash, r = c.rollDir, v = Math.min(1, u / 0.74), sl = easeOut(Math.min(1, u / 0.8));
@@ -1156,7 +1196,8 @@ function render(dt) {
     return;
   }
   if (mode === 'play') {
-    normalCamera(run.px, run.pz, camX);
+    const sk = clamp((run.speed / C.SCALE - 8) / 12, 0, 1);
+    normalCamera(run.px, run.pz, camX, 0.25 + 0.75 * sk);
     const pose = { pos: [run.px, 0, run.pz], theta: run.theta, roll: -run.vx / C.LAT * 0.35, yaw: 0 };
     const E = renderWorld({ phase: WR.phaseFor(run.dist), focusZ: run.pz, pose, skin: skinColors(), cars: run.cars, lifted: run.lifted, startZ: run.startZ, best: Math.floor(store.best) });
     drawSpeedLines();
@@ -1185,7 +1226,7 @@ function drawSpeedLines() {
   const sv = run.speed / C.SCALE, k = clamp((sv - 8) / 12, 0, 1);
   const ctx = mainCtx, t = performance.now() / 1000;
   const cx = W / 2, cy = H / 2 - Math.tan(V.cam.pitch) * V.F, R = Math.hypot(W, H) * 0.6;
-  const n = Math.round(14 + k * 16);
+  const n = Math.round(22 + k * 22);
   ctx.save(); ctx.lineCap = 'round';
   for (let i = 0; i < n; i++) {
     let ang = hash(i * 3.7) * Math.PI * 2;
@@ -1193,7 +1234,7 @@ function drawSpeedLines() {
     if (Math.sin(ang) > 0.55 && Math.abs(Math.cos(ang)) < 0.6) ang += Math.PI * 0.45;
     const ph = (t * (2.2 + hash(i) * 1.6) + hash(i + 20)) % 1;
     const r0 = R * (0.35 + ph * 0.75), r1 = r0 + R * (0.08 + k * 0.1) * (0.5 + ph);
-    ctx.strokeStyle = `rgba(255,255,255,${(0.1 + k * 0.22) * Math.sin(ph * Math.PI)})`;
+    ctx.strokeStyle = `rgba(255,255,255,${(0.16 + k * 0.24) * Math.sin(ph * Math.PI)})`;
     ctx.lineWidth = 1 + ph * 2.5;
     ctx.beginPath(); ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0 * 0.8); ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1 * 0.8); ctx.stroke();
   }
