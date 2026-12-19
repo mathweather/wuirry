@@ -121,7 +121,7 @@ const WR = (() => {
     LANE: 3.5, XMAX: 4.7, LAT: 6.5, LAT_ACC: 28,
     P: 430, R: 400, G: 3.2, TB: 55, D: 3.0, WOB: 9, BUMP: 28,
     FLIP: 90, LIFT: 0.5,
-    CAR_RATIO: 0.5, SCALE: 2.5, SPAWN_AHEAD: 110, FIRST_CAR: 100, REACT: 0.7,
+    CAR_RATIO: 0.5, SCALE: 4, SPAWN_AHEAD: 190, FIRST_CAR: 100, REACT: 0.7,
     MEDALS: [100, 300, 500, 1000, 2000],
     BIKE_LEN: 1.45, BIKE_HW: 0.38,
     ZONES: { red1: 12, yel1: 28, yel2: 62, red2: 78 }
@@ -341,6 +341,8 @@ const Snd = {
     s.connect(f); f.connect(g); g.connect(this.master); s.start(t); s.stop(t + dur + 0.05);
   },
   pass() { this.noiseHit(0.32, 2400, 500, 0.12, 'bandpass', 1.4); },
+  thud(v) { this.noiseHit(0.35, 700, 90, 0.28 * v, 'lowpass', 0.8); this.tone(90, 0.3, 'sine', 0.22 * v, 0, 40); },
+  scrape() { this.noiseHit(1.9, 3600, 900, 0.09, 'bandpass', 1.8); },
   crash() {
     this.noiseHit(1.8, 1400, 120, 0.3, 'lowpass', 0.8);
     this.tone(110, 1.4, 'sine', 0.3, 0, 32);
@@ -420,7 +422,7 @@ function hx(h) {
 }
 function mixC(a, b, t) { return [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t, a[2] + (b[2] - a[2]) * t]; }
 function cs(c, a) { return a === undefined ? `rgb(${c[0] | 0},${c[1] | 0},${c[2] | 0})` : `rgba(${c[0] | 0},${c[1] | 0},${c[2] | 0},${a})`; }
-function fogT(depth) { return clamp((depth - 35) / 170, 0, 0.88); }
+function fogT(depth) { return clamp((depth - 60) / 230, 0, 0.9); }
 function shade(base, light, depth) {
   const E = V.env, b = hx(base), k = light * E.amb;
   return cs(mixC([b[0] * k, b[1] * k, b[2] * k], E.fog, fogT(depth)));
@@ -497,19 +499,27 @@ function glow(p3, radius, col, alpha) {
 
 // ---------- 景色の色（昼→夕方→夜） ----------
 const PAL = [
-  { skyTop: [70, 140, 225], skyBot: [205, 230, 248], grass: [152, 200, 112], road: [150, 154, 162], shoulder: [186, 189, 192], line: [245, 245, 245], leaf: [104, 178, 92], trunk: [128, 92, 60], hill: [128, 176, 132], amb: 1.0, night: 0, sun: [255, 251, 225] },
-  { skyTop: [88, 78, 150], skyBot: [255, 172, 112], grass: [128, 138, 84], road: [128, 118, 124], shoulder: [160, 148, 148], line: [240, 226, 210], leaf: [88, 118, 70], trunk: [96, 68, 50], hill: [130, 96, 116], amb: 0.8, night: 0.3, sun: [255, 140, 70] },
-  { skyTop: [10, 16, 42], skyBot: [38, 52, 92], grass: [28, 44, 40], road: [52, 56, 68], shoulder: [68, 70, 82], line: [205, 205, 192], leaf: [28, 54, 44], trunk: [44, 34, 30], hill: [22, 32, 54], amb: 0.5, night: 1, sun: [236, 240, 255] }
+  { skyTop: [62, 128, 214], skyBot: [206, 226, 242], ground: [172, 172, 168], road: [112, 116, 124], shoulder: [146, 148, 152], line: [242, 242, 238], leaf: [86, 150, 78], trunk: [104, 80, 60], skyline: [150, 168, 190], glass: [92, 124, 158], amb: 1.0, night: 0, sun: [255, 251, 225] },
+  { skyTop: [84, 72, 140], skyBot: [255, 168, 108], ground: [140, 122, 118], road: [92, 86, 94], shoulder: [126, 116, 118], line: [238, 222, 206], leaf: [74, 100, 62], trunk: [80, 58, 44], skyline: [104, 82, 112], glass: [214, 146, 108], amb: 0.78, night: 0.3, sun: [255, 140, 70] },
+  { skyTop: [8, 12, 34], skyBot: [36, 48, 86], ground: [34, 36, 46], road: [34, 36, 46], shoulder: [48, 50, 60], line: [196, 196, 184], leaf: [24, 44, 36], trunk: [34, 28, 26], skyline: [20, 26, 46], glass: [26, 32, 48], amb: 0.48, night: 1, sun: [236, 240, 255] }
 ];
 function envFor(p) {
   const i = Math.min(1, Math.floor(p)), t = clamp(p - i, 0, 1), a = PAL[i], b = PAL[i + 1], e = {};
   for (const k in a) e[k] = Array.isArray(a[k]) ? mixC(a[k], b[k], t) : lerp(a[k], b[k], t);
   e.fog = e.skyBot; return e;
 }
+// 光る色（夜の窓など）は暗くしない
+function shadeLit(base, depth) { return cs(mixC(hx(base), V.env.fog, fogT(depth) * 0.7)); }
 
 // ---------- 景色を描く ----------
 function hash(n) { const x = Math.sin(n * 127.1 + 311.7) * 43758.5453; return x - Math.floor(x); }
 const STARS = Array.from({ length: 70 }, (_, i) => [hash(i * 3.1), hash(i * 7.7) * 0.9, 0.6 + hash(i * 1.3) * 1.2]);
+// 遠くのビル群（画面の横はば 2 枚ぶんをくり返す）
+const SKYLINE = (() => {
+  const out = []; let x = 0, i = 0;
+  while (x < 2) { const w = 0.012 + hash(i * 5.1) * 0.035, h = 0.15 + Math.pow(hash(i * 2.7), 2) * 0.85; out.push([x, w, h, i]); x += w + hash(i * 9.3) * 0.006; i++; }
+  return out;
+})();
 
 function drawSky(E, yaw) {
   const ctx = V.ctx, c = V.cam;
@@ -520,78 +530,189 @@ function drawSky(E, yaw) {
   const shift = -yaw * V.F;
   if (E.night > 0.4) {
     ctx.fillStyle = `rgba(255,255,255,${(E.night - 0.4) * 1.3})`;
-    for (const s of STARS) { const x = ((s[0] * V.W * 2 + shift) % (V.W * 2) + V.W * 2) % (V.W * 2) - V.W * 0.5; ctx.fillRect(x, s[1] * hy, s[2], s[2]); }
+    for (const s of STARS) { const x = ((s[0] * V.W * 2 + shift) % (V.W * 2) + V.W * 2) % (V.W * 2) - V.W * 0.5; ctx.fillRect(x, s[1] * hy * 0.7, s[2], s[2]); }
   }
   // 太陽・月
-  const sx = V.W * 0.22 + shift * 0.5, sy = lerp(hy * 0.25, hy * 0.75, E.night < 0.5 ? E.night * 2 : 2 - E.night * 2) ;
+  const sx = V.W * 0.22 + shift * 0.5, sy = lerp(hy * 0.25, hy * 0.75, E.night < 0.5 ? E.night * 2 : 2 - E.night * 2);
   const sr = Math.min(V.W, V.H) * 0.06;
   const sg = ctx.createRadialGradient(sx, sy, 0, sx, sy, sr * 3);
   sg.addColorStop(0, cs(E.sun, 0.95)); sg.addColorStop(0.33, cs(E.sun, 0.85)); sg.addColorStop(0.36, cs(E.sun, 0.25)); sg.addColorStop(1, cs(E.sun, 0));
   ctx.fillStyle = sg; ctx.beginPath(); ctx.arc(sx, sy, sr * 3, 0, Math.PI * 2); ctx.fill();
-  // 雲（昼）
   if (E.night < 0.6) {
-    ctx.fillStyle = `rgba(255,255,255,${0.75 * (1 - E.night / 0.6)})`;
+    ctx.fillStyle = `rgba(255,255,255,${0.7 * (1 - E.night / 0.6)})`;
     for (let i = 0; i < 4; i++) {
-      const x = ((hash(i + 9) * V.W * 1.6 + shift * 0.3 + i * 0) % (V.W * 1.6) + V.W * 1.6) % (V.W * 1.6) - V.W * 0.3;
-      const y = hy * (0.15 + hash(i + 4) * 0.45), w = 40 + hash(i + 2) * 60;
-      ctx.beginPath(); ctx.ellipse(x, y, w, w * 0.28, 0, 0, Math.PI * 2); ctx.ellipse(x + w * 0.45, y - w * 0.12, w * 0.55, w * 0.25, 0, 0, Math.PI * 2); ctx.fill();
+      const x = ((hash(i + 9) * V.W * 1.6 + shift * 0.3) % (V.W * 1.6) + V.W * 1.6) % (V.W * 1.6) - V.W * 0.3;
+      const y = hy * (0.12 + hash(i + 4) * 0.35), w = 40 + hash(i + 2) * 60;
+      ctx.beginPath(); ctx.ellipse(x, y, w, w * 0.22, 0, 0, Math.PI * 2); ctx.ellipse(x + w * 0.45, y - w * 0.1, w * 0.55, w * 0.2, 0, 0, Math.PI * 2); ctx.fill();
     }
   }
-  // 遠くの山
-  ctx.fillStyle = cs(mixC(E.hill, E.skyBot, 0.45));
-  ctx.beginPath(); ctx.moveTo(0, hy + 1);
-  for (let x = 0; x <= V.W + 8; x += 8) {
-    const u = (x - shift * 0.8) / 90;
-    const h = (Math.sin(u) * 0.5 + Math.sin(u * 0.37 + 1) * 0.8 + Math.sin(u * 2.1) * 0.15 + 1.5) * Math.min(V.W, V.H) * 0.025;
-    ctx.lineTo(x, hy - h);
+  // 遠くのビル群（2層）
+  const unit = Math.min(V.W, V.H) * 0.16;
+  for (const [layer, par, hk, mix] of [[0, 0.25, 0.7, 0.55], [1, 0.45, 1.0, 0.25]]) {
+    ctx.fillStyle = cs(mixC(E.skyline, E.skyBot, mix));
+    const span = V.W * 2;
+    for (const [bx, bw, bh, i] of SKYLINE) {
+      if ((i + layer) % 2) continue;
+      let x = ((bx * span + shift * par + layer * span * 0.37) % span + span) % span - V.W * 0.5;
+      const w = bw * span, h = bh * unit * hk;
+      if (x > V.W || x + w < 0) continue;
+      ctx.fillRect(x, hy - h, w + 1, h + 1);
+      if (E.night > 0.5 && layer === 1) {
+        ctx.fillStyle = `rgba(255,214,140,${0.55 * E.night})`;
+        for (let k = 0; k < 6; k++) { if (hash(i * 13 + k) < 0.5) continue; ctx.fillRect(x + w * hash(i + k * 3), hy - h * hash(i * 3 + k), 1.5, 1.5); }
+        ctx.fillStyle = cs(mixC(E.skyline, E.skyBot, mix));
+      }
+    }
   }
-  ctx.lineTo(V.W, hy + 1); ctx.closePath(); ctx.fill();
-  // 地面（草）
-  ctx.fillStyle = cs(E.grass); ctx.fillRect(0, hy, V.W, V.H - hy + 2);
+  ctx.fillStyle = cs(E.ground); ctx.fillRect(0, hy, V.W, V.H - hy + 2);
   return hy;
 }
+function quadZ(x0, x1, z0, z1, y) { return [[x0, y, z0], [x1, y, z0], [x1, y, z1], [x0, y, z1]]; }
 function drawRoad(E, z0, pzc) {
-  const z1 = pzc + 420;
-  fillPoly([[-5.9, 0, z0], [5.9, 0, z0], [5.9, 0, z1], [-5.9, 0, z1]], cs(E.shoulder));
-  fillPoly([[-5.25, 0, z0], [5.25, 0, z0], [5.25, 0, z1], [-5.25, 0, z1]], cs(E.road));
-  const lc = cs(E.line);
-  for (const s of [-1, 1]) fillPoly([[s * 5.0 - 0.08, 0, z0], [s * 5.0 + 0.08, 0, z0], [s * 5.0 + 0.08, 0, z1], [s * 5.0 - 0.08, 0, z1]], lc);
-  const k0 = Math.floor(z0 / 9), k1 = Math.floor((pzc + 150) / 9);
-  for (let k = k0; k <= k1; k++) {
-    const a = k * 9, b = a + 3.5;
-    for (const x of [-1.75, 1.75]) fillPoly([[x - 0.08, 0, a], [x + 0.08, 0, a], [x + 0.08, 0, b], [x - 0.08, 0, b]], lc);
+  const z1 = pzc + 520;
+  fillPoly(quadZ(-6.2, 6.2, z0, z1, 0), cs(E.shoulder));
+  fillPoly(quadZ(-5.25, 5.25, z0, z1, 0), cs(E.road));
+  // 路面のつなぎ目とつぎはぎ（流れる速さが分かる目じるし）
+  const seam = cs(mixC(E.road, [0, 0, 0], 0.16)), patch = cs(mixC(E.road, [0, 0, 0], 0.09)), light = cs(mixC(E.road, [255, 255, 255], 0.07));
+  for (let k = Math.floor(z0 / 12); k <= (pzc + 150) / 12; k++) {
+    const z = k * 12; fillPoly(quadZ(-5.25, 5.25, z, z + 0.22, 0), seam);
+    const h = hash(k * 1.91);
+    if (h < 0.45) { const lane = Math.floor(hash(k * 3.7) * 3) - 1, x = lane * 3.5 + (hash(k * 5.3) - 0.5) * 1.2; fillPoly(quadZ(x - 0.9, x + 0.9, z + 3, z + 3 + 2 + h * 6, 0), h < 0.2 ? light : patch); }
   }
-  // 遠くをかすませる
-  const ctx = V.ctx, hy = V.H / 2 - Math.tan(V.cam.pitch) * V.F, fh = Math.max(20, V.H * 0.06);
+  const lc = cs(E.line);
+  for (const s of [-1, 1]) fillPoly(quadZ(s * 5.0 - 0.1, s * 5.0 + 0.1, z0, z1, 0), lc);
+  for (let k = Math.floor(z0 / 20); k <= (pzc + 220) / 20; k++) {
+    const a = k * 20, b = a + 8;
+    for (const x of [-1.75, 1.75]) fillPoly(quadZ(x - 0.08, x + 0.08, a, b, 0), lc);
+  }
+  const ctx = V.ctx, hy = V.H / 2 - Math.tan(V.cam.pitch) * V.F, fh = Math.max(16, V.H * 0.05);
   const g = ctx.createLinearGradient(0, hy - 2, 0, hy + fh);
-  g.addColorStop(0, cs(E.fog, 0.95)); g.addColorStop(1, cs(E.fog, 0));
+  g.addColorStop(0, cs(E.fog, 0.9)); g.addColorStop(1, cs(E.fog, 0));
   ctx.fillStyle = g; ctx.fillRect(0, hy - 2, V.W, fh + 2);
 }
 
-function drawTree(x, z, s, E) {
-  const q = tc([x, 0, z]); if (q[2] < 0.5) return;
-  drawBeam([x, 0, z], [x, s * 1.3, z], 0.32 * s, E.trunk, 1);
-  const ctx = V.ctx;
-  for (const [h0, h1, rr, lt] of [[1.0, 3.6, 1.5, 0.9], [2.4, 5.0, 1.1, 1.05]]) {
-    const qb = tc([x, s * h0, z]), qt = tc([x, s * h1, z]); if (qb[2] < 0.3) return;
-    const pb = pj(qb), pt = pj(qt), w = rr * s * V.F / qb[2];
-    const leaf = E.leaf;
-    ctx.fillStyle = cs(mixC([leaf[0] * lt, leaf[1] * lt, leaf[2] * lt], E.fog, fogT(qb[2])));
-    ctx.beginPath(); ctx.moveTo(pt[0], pt[1]); ctx.lineTo(pb[0] + w, pb[1]); ctx.lineTo(pb[0] - w, pb[1]); ctx.closePath(); ctx.fill();
+// 台形の立体（車の屋根など）。下の四角と上の四角を結ぶ
+function drawFrustum(tf, b, t, cols) {
+  // b, t: [x0, x1, z0, z1, y]
+  const P = [[b[0], b[4], b[2]], [b[1], b[4], b[2]], [b[1], b[4], b[3]], [b[0], b[4], b[3]],
+             [t[0], t[4], t[2]], [t[1], t[4], t[2]], [t[1], t[4], t[3]], [t[0], t[4], t[3]]].map(tf.p);
+  const cen = [0, 1, 2].map(k => P.reduce((s, p) => s + p[k], 0) / 8);
+  const faces = [['back', [0, 1, 5, 4]], ['front', [3, 2, 6, 7]], ['left', [0, 3, 7, 4]], ['right', [1, 2, 6, 5]], ['top', [4, 5, 6, 7]]];
+  for (const [name, idx] of faces) {
+    const col = cols[name] || cols.all; if (!col) continue;
+    const a = P[idx[0]], b2 = P[idx[1]], c = P[idx[2]];
+    const u = [b2[0] - a[0], b2[1] - a[1], b2[2] - a[2]], v = [c[0] - a[0], c[1] - a[1], c[2] - a[2]];
+    let n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]];
+    const fc = [0, 1, 2].map(k => (P[idx[0]][k] + P[idx[1]][k] + P[idx[2]][k] + P[idx[3]][k]) / 4);
+    if (n[0] * (fc[0] - cen[0]) + n[1] * (fc[1] - cen[1]) + n[2] * (fc[2] - cen[2]) < 0) n = n.map(x => -x);
+    const l = Math.hypot(n[0], n[1], n[2]) || 1; n = n.map(x => x / l);
+    if (!faceVisible(n, fc)) continue;
+    fillPoly(idx.map(i => P[i]), shade(col, lightOf(n), tc(fc)[2]));
   }
 }
+function shadowUnder(x, z, w, len, ctxAlpha) {
+  fillPoly(quadZ(x - w / 2 - 0.15, x + w / 2 + 0.15, z - 0.25, z + len + 0.25, 0.01), `rgba(0,0,0,${ctxAlpha})`);
+}
+
+// ビル
+const BLD_COLS = [[206, 200, 188], [176, 178, 182], [232, 230, 224], [150, 98, 78], [120, 134, 150], [196, 182, 160], [90, 100, 112]];
+function buildingAt(side, k) {
+  const id = k * 2 + (side > 0 ? 1 : 0), h = hash(id * 1.37);
+  if (h < 0.07) return null;
+  const tower = hash(id * 4.1) < 0.28;
+  const height = tower ? 40 + hash(id * 2.2) * 50 : 9 + Math.pow(hash(id * 2.9), 1.5) * 32;
+  return {
+    id, side, tower, height,
+    xn: side * (10 + hash(id * 6.1) * 4), depth: 14 + hash(id * 7.7) * 12,
+    z0: k * 28 + hash(id * 8.3) * 3, len: 18 + hash(id * 3.9) * 7,
+    col: BLD_COLS[Math.floor(hash(id * 5.5) * BLD_COLS.length)]
+  };
+}
+function drawBuilding(b, E) {
+  const s = b.side, xn = b.xn, xf = xn + s * b.depth, z0 = b.z0, z1 = z0 + b.len, H = b.height;
+  const night = E.night;
+  const glassBase = b.tower ? mixC(E.glass, [40, 60, 90], 0.25) : E.glass;
+  const faces = [
+    // [法線, 4つの角, 横に並ぶ向きの長さ, 角から角への関数]
+    { n: [-s, 0, 0], at: (u, y) => [xn, y, lerp(z0, z1, u)], w: b.len },
+    { n: [0, 0, -1], at: (u, y) => [lerp(xn, xf, u), y, z0], w: b.depth }
+  ];
+  for (const f of faces) {
+    const c = f.at(0.5, H / 2);
+    if (!faceVisible(f.n, c)) continue;
+    const d = tc(c)[2];
+    const lt = lightOf(f.n);
+    fillPoly([f.at(0, 0), f.at(1, 0), f.at(1, H), f.at(0, H)], shade(b.tower ? glassBase : b.col, lt, d));
+    if (d > 260) continue;
+    const off = 0.04, at = (u, y) => { const p = f.at(u, y); return [p[0] + f.n[0] * off, p[1], p[2] + f.n[2] * off]; };
+    const floors = Math.floor(H / 3.6);
+    if (b.tower) {
+      // ガラスのタワー：階ごとの線と、夜はところどころ明かり
+      const lineC = shade(mixC(glassBase, [255, 255, 255], 0.25), lt, d);
+      for (let fl = 1; fl < floors; fl += (d > 120 ? 3 : 1)) { const y = fl * 3.6; fillPoly([at(0, y), at(1, y), at(1, y + 0.25), at(0, y + 0.25)], lineC); }
+      if (night > 0.3) for (let fl = 0; fl < floors; fl++) {
+        if (hash(b.id * 31 + fl * 7 + (f.n[2] ? 99 : 0)) < 0.55) continue;
+        const u0 = hash(b.id + fl * 3.3) * 0.6, u1 = u0 + 0.15 + hash(fl + b.id * 2) * 0.25, y = fl * 3.6 + 0.6;
+        fillPoly([at(u0, y), at(Math.min(1, u1), y), at(Math.min(1, u1), y + 2.2), at(u0, y + 2.2)], shadeLit([255, 214, 140], d));
+      }
+    } else {
+      // ふつうのビル：窓の帯 + 柱
+      for (let fl = 0; fl < floors; fl++) {
+        const y = fl * 3.6 + 1.0;
+        const lit = night > 0.3 && hash(b.id * 17 + fl * 5 + (f.n[2] ? 50 : 0)) > 0.45;
+        const col = lit ? shadeLit(mixC([255, 210, 130], glassBase, 1 - night), d) : shade(mixC(glassBase, [255, 255, 255], (fl % 2) * 0.05), lt, d);
+        fillPoly([at(0.04, y), at(0.96, y), at(0.96, y + 1.7), at(0.04, y + 1.7)], col);
+      }
+      if (d < 110) {
+        const cols = Math.max(2, Math.round(f.w / 3.2)), wallC = shade(b.col, lt, d);
+        for (let i = 1; i < cols; i++) { const u = i / cols, du = 0.22 / f.w; fillPoly([at(u - du, 0.8), at(u + du, 0.8), at(u + du, H - 0.4), at(u - du, H - 0.4)], wallC); }
+      }
+    }
+  }
+  // 屋上のふち（低いビルで上から見えるとき）
+  if (V.cam.y > H) fillPoly([[xn, H, z0], [xf, H, z0], [xf, H, z1], [xn, H, z1]], shade(b.col, 1.05, tc([xn, H, z0])[2]));
+}
+function drawStreetTree(x, z, s, E) {
+  const q = tc([x, 0, z]); if (q[2] < 0.5) return;
+  drawBeam([x, 0, z], [x, 2.2 * s, z], 0.2 * s, E.trunk, 1);
+  const leaf = E.leaf;
+  drawBall([x, 3.0 * s, z], 1.25 * s, mixC(leaf, [0, 0, 0], 0.12));
+  drawBall([x - 0.5 * s, 3.5 * s, z - 0.2], 0.9 * s, leaf);
+  drawBall([x + 0.45 * s, 3.4 * s, z - 0.3], 0.85 * s, mixC(leaf, [255, 255, 255], 0.08));
+}
 function drawLight(x, z, side, E) {
-  const metal = [150, 156, 165];
-  drawBeam([x, 0, z], [x, 6.6, z], 0.15, metal);
-  drawBeam([x, 6.6, z], [x - side * 1.7, 6.85, z], 0.1, metal);
-  const lamp = [x - side * 1.8, 6.75, z];
-  drawBox(makeTf(lamp, 0, 0, 0), -0.32, 0.32, -0.08, 0.08, -0.15, 0.15, E.night > 0.5 ? [255, 240, 190] : [200, 205, 210]);
-  if (E.night > 0.2) glow(lamp, 2.2, [255, 220, 150], 0.55 * E.night);
+  const metal = [130, 136, 146];
+  drawBeam([x, 0, z], [x, 8.5, z], 0.16, metal);
+  drawBeam([x, 8.5, z], [x - side * 2.2, 8.8, z], 0.1, metal);
+  const lamp = [x - side * 2.3, 8.7, z];
+  drawBox(makeTf(lamp, 0, 0, 0), -0.45, 0.45, -0.07, 0.07, -0.16, 0.16, E.night > 0.5 ? [255, 240, 200] : [190, 196, 204]);
+  if (E.night > 0.2) glow([lamp[0], lamp[1] - 0.2, z], 2.6, [255, 220, 160], 0.5 * E.night);
 }
 function drawRail(x, z, len, E) {
-  const metal = [196, 200, 206];
-  fillPoly([[x, 0.48, z], [x, 0.48, z + len], [x, 0.78, z + len], [x, 0.78, z]], shade(metal, 0.95, tc([x, 0.6, z + len / 2])[2]));
-  drawBeam([x, 0, z], [x, 0.76, z], 0.09, [150, 154, 160]);
+  const d = tc([x, 0.6, z + len / 2])[2];
+  fillPoly([[x, 0, z], [x, 0, z + len], [x, 0.9, z + len], [x, 0.9, z]], shade([170, 172, 170], 0.9, d));
+  fillPoly([[x, 0.9, z], [x, 0.9, z + len], [x, 1.05, z + len], [x, 1.05, z]], shade([214, 216, 214], 1, d));
+}
+function drawGantry(z, idx, E) {
+  const metal = [150, 156, 164], green = [24, 112, 70];
+  for (const x of [-6.6, 6.6]) drawBeam([x, 0, z], [x, 7.4, z], 0.3, metal);
+  drawBox(makeTf([0, 0, z], 0, 0, 0), -6.6, 6.6, 7.2, 7.55, -0.15, 0.15, metal);
+  const tf = makeTf([0, 0, z], 0, 0, 0);
+  drawBox(tf, 0.4, 6.0, 4.9, 7.25, -0.32, -0.2, green);
+  drawBox(tf, -6.0, -0.4, 4.9, 7.25, -0.32, -0.2, green);
+  const names = [['みなと', 'さくら'], ['ひかり', 'そら'], ['あおば', 'ほし'], ['かぜ', 'つばさ']][idx % 4];
+  const q = tc([0, 6.1, z - 0.35]);
+  if (q[2] > 0.5 && q[2] < 150 && V.cam.z < z) {
+    const ctx = V.ctx, fs = 0.75 * V.F / q[2];
+    if (fs < 4) return;
+    ctx.fillStyle = shade([255, 255, 255], 1, q[2]); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = `bold ${fs}px sans-serif`;
+    const pl = pj(tc([-3.2, 6.45, z - 0.35])), pr = pj(tc([3.2, 6.45, z - 0.35]));
+    ctx.fillText(names[0], pl[0], pl[1]); ctx.fillText(names[1], pr[0], pr[1]);
+    ctx.font = `bold ${fs * 0.7}px sans-serif`;
+    const ql = pj(tc([-3.2, 5.5, z - 0.35])), qr = pj(tc([3.2, 5.5, z - 0.35]));
+    ctx.fillText(`← ${2 + idx % 5}km`, ql[0], ql[1]); ctx.fillText(`${3 + idx % 4}km →`, qr[0], qr[1]);
+  }
 }
 function drawSign(x, z, label, E) {
   const tf = makeTf([x, 0, z], 0, 0, 0);
@@ -614,35 +735,46 @@ function drawFlag(x, z, E) {
   }
 }
 
-const CAR_COLS = ['#e53935', '#1e88e5', '#fafafa', '#43a047', '#fdd835', '#546e7a', '#8e24aa', '#fb8c00'];
-const TIRE = [32, 32, 36];
+// ---------- 車 ----------
+const CAR_COLS = ['#f2f2f0', '#c4c8ce', '#2a2d33', '#1d3a66', '#9e1d1d', '#6a6f78', '#ffffff', '#3b5f8c'];
+const TIRE = [28, 28, 32], GLASS = [34, 44, 60], DARK = [40, 41, 46];
 function drawCar(c, E) {
   const T = TYPES[c.type], tf = makeTf([c.x, 0, c.z], 0, 0, 0), col = hx(CAR_COLS[c.color % 8]), w = T.w / 2, L = T.len;
-  const red = E.night > 0.3 ? [255, 70, 60] : [210, 30, 30];
+  const red = E.night > 0.3 ? [255, 60, 50] : [200, 28, 28];
   const lights = [];
+  shadowUnder(c.x, c.z, T.w, L, 0.28 * (1 - E.night * 0.4));
   if (c.type === 'car') {
-    for (const z of [L - 0.85, 0.85]) for (const s of [-1, 1]) drawWheel(tf, s * (w - 0.18), 0.33, z, 0.33, 0.11, TIRE);
-    drawBox(tf, -w, w, 0.32, 0.95, 0, L, col);
-    drawBox(tf, -w + 0.14, w - 0.14, 0.95, 1.45, L * 0.26, L * 0.72, col);
-    if (V.cam.z < L * 0.26 + c.z) fillPoly([[c.x - w + 0.24, 1.0, c.z + L * 0.26 - 0.01], [c.x + w - 0.24, 1.0, c.z + L * 0.26 - 0.01], [c.x + w - 0.24, 1.4, c.z + L * 0.26 - 0.01], [c.x - w + 0.24, 1.4, c.z + L * 0.26 - 0.01]], shade([40, 55, 75], 1, tc([c.x, 1.2, c.z])[2]));
-    for (const s of [-1, 1]) { drawBox(tf, s * (w - 0.42), s * (w - 0.1), 0.7, 0.85, -0.03, 0.02, red); lights.push([c.x + s * (w - 0.26), 0.78, c.z - 0.05]); }
-    drawBox(tf, -0.26, 0.26, 0.42, 0.58, -0.03, 0.02, [235, 235, 235]);
+    for (const z of [L - 0.8, 0.8]) for (const s of [-1, 1]) drawWheel(tf, s * (w - 0.16), 0.32, z, 0.32, 0.11, TIRE);
+    drawFrustum(tf, [-w, w, 0.08, L - 0.08, 0.3], [-w + 0.03, w - 0.03, 0, L, 0.82], { all: col });
+    drawFrustum(tf, [-w + 0.08, w - 0.08, L * 0.2, L * 0.8, 0.82], [-w + 0.26, w - 0.26, L * 0.33, L * 0.64, 1.4],
+      { back: GLASS, front: GLASS, left: GLASS, right: GLASS, top: col });
+    drawBox(tf, -w + 0.05, w - 0.05, 0.28, 0.48, -0.07, 0.12, DARK);
+    for (const s of [-1, 1]) { drawBox(tf, s * 0.42, s * (w - 0.06), 0.62, 0.75, -0.02, 0.03, red); lights.push([c.x + s * (w - 0.3), 0.69, c.z - 0.05]); }
+    drawBox(tf, -0.25, 0.25, 0.5, 0.62, -0.09, -0.06, [236, 236, 230]);
   } else if (c.type === 'truck') {
-    for (const z of [L - 1.1, 2.2, 1.0]) for (const s of [-1, 1]) drawWheel(tf, s * (w - 0.25), 0.45, z, 0.45, 0.16, TIRE);
-    drawBox(tf, -w + 0.1, w - 0.1, 0.45, 0.95, 0, L, [55, 58, 64]);
-    drawBox(tf, -w, w, 0.55, 2.75, L - 2.2, L, col);
-    drawBox(tf, -w, w, 0.95, 3.2, 0, L - 2.35, [236, 238, 240]);
-    for (const s of [-1, 1]) { drawBox(tf, s * (w - 0.45), s * (w - 0.1), 0.6, 0.78, -0.04, 0.01, red); lights.push([c.x + s * (w - 0.28), 0.7, c.z - 0.06]); }
+    for (const z of [L - 1.1, 2.3, 1.1]) for (const s of [-1, 1]) drawWheel(tf, s * (w - 0.28), 0.48, z, 0.48, 0.18, TIRE);
+    drawBox(tf, -w + 0.15, w - 0.15, 0.5, 0.95, 0, L, DARK);
+    drawFrustum(tf, [-w, w, L - 2.25, L, 0.6], [-w + 0.05, w - 0.05, L - 2.25, L - 0.35, 2.85], { back: col, left: col, right: col, top: col, front: GLASS });
+    drawBox(tf, -w, w, 0.98, 3.35, 0, L - 2.4, [232, 234, 236]);
+    for (const s of [-1, 1]) fillPoly([[c.x + s * w * 1.002, 1.4, c.z + 0.2], [c.x + s * w * 1.002, 1.4, c.z + L - 2.6], [c.x + s * w * 1.002, 1.75, c.z + L - 2.6], [c.x + s * w * 1.002, 1.75, c.z + 0.2]], shade(col, 0.9, tc([c.x + s * w, 1.5, c.z + L / 3])[2]));
+    if (V.cam.z < c.z) {
+      const d = tc([c.x, 2, c.z])[2];
+      fillPoly([[c.x - 0.04, 1.05, c.z - 0.02], [c.x + 0.04, 1.05, c.z - 0.02], [c.x + 0.04, 3.25, c.z - 0.02], [c.x - 0.04, 3.25, c.z - 0.02]], shade([120, 122, 128], 1, d));
+      for (const s of [-1, 1]) fillPoly([[c.x + s * 0.6, 1.1, c.z - 0.02], [c.x + s * 0.66, 1.1, c.z - 0.02], [c.x + s * 0.66, 3.2, c.z - 0.02], [c.x + s * 0.6, 3.2, c.z - 0.02]], shade([150, 152, 158], 1, d));
+    }
+    drawBox(tf, -w + 0.1, w - 0.1, 0.45, 0.6, -0.12, 0.0, DARK);
+    for (const s of [-1, 1]) { drawBox(tf, s * (w - 0.5), s * (w - 0.08), 0.65, 0.82, -0.14, -0.1, red); lights.push([c.x + s * (w - 0.3), 0.74, c.z - 0.16]); }
   } else {
-    drawWheel(tf, 0, 0.28, 1.65, 0.28, 0.06, TIRE);
-    drawBox(tf, -0.15, 0.15, 0.4, 0.82, 0.35, 1.5, col);
-    drawWheel(tf, 0, 0.28, 0.3, 0.28, 0.07, TIRE);
-    drawBox(tf, -0.1, 0.1, 0.62, 0.8, 0.0, 0.5, col);
-    drawBox(tf, -0.06, 0.06, 0.64, 0.72, -0.03, 0.02, red); lights.push([c.x, 0.68, c.z - 0.05]);
-    drawBeam(tf.p([0, 0.9, 0.7]), tf.p([0, 1.45, 0.9]), 0.38, [70, 70, 80]);
-    drawBall(tf.p([0, 1.68, 0.98]), 0.16, CAR_COLS[(c.color + 3) % 8]);
+    drawWheel(tf, 0, 0.3, 1.62, 0.3, 0.07, TIRE);
+    drawFrustum(tf, [-0.16, 0.16, 0.35, 1.5, 0.4], [-0.13, 0.13, 0.55, 1.35, 0.85], { all: col });
+    drawWheel(tf, 0, 0.3, 0.3, 0.3, 0.08, TIRE);
+    drawFrustum(tf, [-0.1, 0.1, -0.05, 0.6, 0.6], [-0.08, 0.08, 0.0, 0.5, 0.82], { all: col });
+    drawBox(tf, -0.07, 0.07, 0.64, 0.73, -0.08, -0.04, red); lights.push([c.x, 0.68, c.z - 0.08]);
+    drawBeam(tf.p([0, 0.95, 0.6]), tf.p([0, 1.45, 0.82]), 0.42, [52, 56, 66]);
+    for (const s of [-1, 1]) drawBeam(tf.p([s * 0.2, 1.38, 0.8]), tf.p([s * 0.3, 1.05, 1.2]), 0.11, [52, 56, 66]);
+    drawBall(tf.p([0, 1.7, 0.9]), 0.17, CAR_COLS[(c.color + 3) % 8]);
   }
-  if (E.night > 0.25) for (const p of lights) glow(p, 0.9, [255, 50, 40], 0.7 * E.night);
+  if (E.night > 0.25) for (const p of lights) glow(p, 1.0, [255, 40, 30], 0.75 * E.night);
 }
 
 // プレイヤーのバイクと乗っている人
@@ -704,14 +836,65 @@ function drawPanda(tf, jacket, scarf, hipL, neckL, headL) {
   face.push([[headL[0], headL[1] - 0.06, headL[2] + 0.24], 0.04, PANDA_BLACK]);
   for (const [p, r, c] of face) { const w = tf.p(p); if (tc(w)[2] < hd - 0.05) drawBall(w, r, c); }
 }
-function drawRiderFree(pos, yaw, pitch, skin) {
-  const tf = makeTf(pos, yaw, pitch * RAD, 0), jacket = hx(skin.jacket);
+// 投げ出されたパンダ。sprawl=手足を広げる度合い、hurt=ケガ（ばんそうこう・よごれ）、stars=目を回す星
+function drawRiderFree(rp, skin) {
+  const tf = makeTf(rp.pos, rp.yaw, rp.pitch * RAD, rp.roll || 0), jacket = hx(skin.jacket), sp = rp.sprawl || 0;
+  const wig = rp.wiggle || 0, t = performance.now() / 1000;
+  const L = (a, b) => [lerp(a[0], b[0], sp), lerp(a[1], b[1], sp), lerp(a[2], b[2], sp)];
   for (const s of [-1, 1]) {
-    const knee = tf.p([s * 0.16, 0.18, 0.36]), foot = tf.p([s * 0.16, -0.06, 0.66]);
+    const knee = tf.p(L([s * 0.16, 0.18, 0.36], [s * 0.24, -0.3, 0.06 + wig * Math.sin(t * 13 + s) * 0.1]));
+    const foot = tf.p(L([s * 0.16, -0.06, 0.66], [s * 0.34, -0.64, 0.1 + wig * Math.sin(t * 13 + s + 1) * 0.15]));
     drawBeam(tf.p([s * 0.13, 0.02, 0]), knee, 0.22, PANDA_BLACK); drawBeam(knee, foot, 0.19, PANDA_BLACK); drawBall(foot, 0.1, PANDA_BLACK);
   }
-  for (const s of [-1, 1]) { const hand = tf.p([s * 0.32, -0.06, -0.2]); drawBeam(tf.p([s * 0.2, 0.4, -0.04]), hand, 0.17, PANDA_BLACK); drawBall(hand, 0.09, PANDA_BLACK); }
+  for (const s of [-1, 1]) {
+    const hand = tf.p(L([s * 0.32, -0.06, -0.2], [s * 0.62, 0.78 + wig * Math.sin(t * 11 + s * 2) * 0.12, 0.06]));
+    drawBeam(tf.p([s * 0.2, 0.4, -0.04]), hand, 0.17, PANDA_BLACK); drawBall(hand, 0.09, PANDA_BLACK);
+  }
   drawPanda(tf, jacket, skin.scarf, [0, 0.08, 0], [0, 0.4, -0.04], [0, 0.7, -0.02]);
+  const headW = tf.p([0, 0.7, -0.02]), hd = tc(headW)[2];
+  if (rp.hurt) {
+    // 服のよごれ（すり傷のあと）
+    for (const [x, y] of [[0.12, 0.22], [-0.1, 0.3], [0.05, 0.12]]) { const w = tf.p([x, y, 0.27]); if (tc(w)[2] < tc(tf.p([0, 0.25, 0]))[2]) drawBall(w, 0.055, [112, 98, 86]); }
+    // ばんそうこう（頭とほっぺ）
+    const tape = [236, 196, 150];
+    for (const [c, ang] of [[[0.1, 0.9, 0.08], 0.6], [[-0.14, 0.62, 0.17], -0.4]]) {
+      const w = tf.p(c); if (tc(w)[2] > hd + 0.02) continue;
+      for (const a of [ang, ang + Math.PI / 2]) {
+        const dx = Math.cos(a) * 0.09, dy = Math.sin(a) * 0.09;
+        drawBeam(tf.p([c[0] - dx, c[1] - dy, c[2] + 0.02]), tf.p([c[0] + dx, c[1] + dy, c[2] + 0.02]), 0.06, tape, 1.1);
+      }
+    }
+  }
+  if (rp.stars > 0) {
+    // 頭の上をくるくる回る星
+    const q = tc([headW[0], headW[1] + 0.45, headW[2]]); if (q[2] < 0.3) return;
+    const p = pj(q), R = 0.38 * V.F / q[2], ctx = V.ctx;
+    ctx.save(); ctx.globalAlpha = Math.min(1, rp.stars); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = `${Math.max(8, 0.24 * V.F / q[2])}px sans-serif`; ctx.fillStyle = '#ffd23f';
+    for (let i = 0; i < 3; i++) { const a = t * 3.2 + i * Math.PI * 2 / 3; ctx.fillText('★', p[0] + Math.cos(a) * R, p[1] + Math.sin(a) * R * 0.35); }
+    ctx.restore();
+  }
+}
+// 火花・土ぼこり・こすれた跡
+function drawCrashFx(fx, E) {
+  const ctx = V.ctx;
+  for (const s of fx.parts) {
+    const q = tc(s.p); if (q[2] < 0.3) continue;
+    const pp = pj(q), k = s.age / s.life;
+    if (s.kind === 'spark') {
+      const q2 = tc([s.p[0] - s.v[0] * 0.03, s.p[1] - s.v[1] * 0.03, s.p[2] - s.v[2] * 0.03]); if (q2[2] < 0.3) continue;
+      const p2 = pj(q2);
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      ctx.strokeStyle = `rgba(255,${(200 - k * 120) | 0},80,${1 - k})`; ctx.lineWidth = Math.max(1, 0.04 * V.F / q[2]); ctx.lineCap = 'round';
+      ctx.beginPath(); ctx.moveTo(pp[0], pp[1]); ctx.lineTo(p2[0], p2[1]); ctx.stroke(); ctx.restore();
+    } else {
+      const r = (0.2 + k * 0.7) * s.size * V.F / q[2];
+      ctx.fillStyle = cs(mixC([170, 160, 148], E.fog, 0.3), 0.32 * (1 - k)); ctx.beginPath(); ctx.arc(pp[0], pp[1], r, 0, Math.PI * 2); ctx.fill();
+    }
+  }
+}
+function drawSkidMarks(fx, E) {
+  for (const m of fx.marks) fillPoly(quadZ(m[0] - m[4], m[0] + m[4], m[1], m[3], 0.012), `rgba(20,18,18,${m[5]})`);
 }
 
 // 世界全体を描く
@@ -720,6 +903,7 @@ function renderWorld(sc) {
   drawSky(E, V.cam.yaw);
   const pz = sc.focusZ;
   drawRoad(E, pz - 12, pz);
+  if (sc.fx) drawSkidMarks(sc.fx, E);
   if (E.night > 0.3) {
     const hp = tc([sc.pose.pos[0], 0, sc.pose.pos[2] + 7]);
     if (hp[2] > 0.5) {
@@ -730,18 +914,22 @@ function renderWorld(sc) {
     }
   }
   const items = [];
-  const add = (p, fn) => { const d = tc(p)[2]; if (d > -3 && d < 230) items.push([d, fn]); };
+  const add = (p, fn, bias = 0) => { const d = tc(p)[2]; if (d > -3 && d < 320) items.push([d + bias, fn]); };
   const zA = pz - 14, zB = pz + 175;
   for (const side of [-1, 1]) {
-    for (let k = Math.floor(zA / 7); k <= zB / 7; k++) {
-      const h = hash(k * 2 + (side > 0 ? 1 : 0));
-      if (h < 0.22) continue;
-      const x = side * (8 + hash(k + 50.5 * side) * 9), z = k * 7 + hash(k * 3.3 + side) * 3, s = 0.8 + hash(k * 1.7 + side * 9) * 0.7;
-      add([x, 1, z], () => drawTree(x, z, s, E));
+    for (let k = Math.floor((pz - 40) / 28); k <= (pz + 300) / 28; k++) {
+      const b = buildingAt(side, k); if (!b) continue;
+      add([b.xn, 2, b.z0 + b.len / 2], () => drawBuilding(b, E), 40);
     }
-    for (let k = Math.floor(zA / 6); k <= (pz + 130) / 6; k++) { const z = k * 6, x = side * 5.95; add([x, 0.6, z + 3], () => drawRail(x, z, 6, E)); }
-    for (let k = Math.floor(zA / 45); k <= zB / 45; k++) { const z = k * 45 + (side > 0 ? 22 : 0), x = side * 6.3; add([x, 3, z], () => drawLight(x, z, side, E)); }
+    for (let k = Math.floor(zA / 14); k <= zB / 14; k++) {
+      if (hash(k * 2.3 + side) < 0.15) continue;
+      const x = side * 8.3, z = k * 14 + (side > 0 ? 7 : 0), s = 0.85 + hash(k * 1.7 + side * 9) * 0.3;
+      add([x, 1, z], () => drawStreetTree(x, z, s, E));
+    }
+    for (let k = Math.floor(zA / 8); k <= (pz + 140) / 8; k++) { const z = k * 8, x = side * 6.1; add([x, 0.6, z + 4], () => drawRail(x, z, 8, E)); }
+    for (let k = Math.floor(zA / 40); k <= zB / 40; k++) { const z = k * 40 + (side > 0 ? 20 : 0), x = side * 6.5; add([x, 3, z], () => drawLight(x, z, side, E)); }
   }
+  for (let k = Math.floor(zA / 260); k <= (pz + 230) / 260; k++) { const z = k * 260 + 130; add([0, 6, z], () => drawGantry(z, Math.abs(k), E)); }
   if (sc.lifted) {
     for (let k = Math.max(1, Math.floor((zA - sc.startZ) / (100 * C.SCALE))); sc.startZ + k * 100 * C.SCALE <= zB; k++) {
       const z = sc.startZ + k * 100 * C.SCALE; add([6.9, 1.5, z], () => drawSign(6.9, z, (k * 100) + 'm', E));
@@ -750,14 +938,15 @@ function renderWorld(sc) {
   }
   for (const c of sc.cars) add([c.x, 0.8, c.z + TYPES[c.type].len / 2], () => drawCar(c, E));
   add([sc.pose.pos[0], 0.8, sc.pose.pos[2] + 0.5], () => drawPlayer(sc.pose, sc.skin, !sc.rider, E));
-  if (sc.rider) add([sc.rider.pos[0], 0.5, sc.rider.pos[2]], () => drawRiderFree(sc.rider.pos, sc.rider.yaw, sc.rider.pitch, sc.skin));
+  if (sc.rider) add([sc.rider.pos[0], 0.5, sc.rider.pos[2]], () => drawRiderFree(sc.rider, sc.skin));
+  if (sc.fx) add([sc.pose.pos[0], 0.3, sc.focusZ], () => drawCrashFx(sc.fx, E), -50);
   items.sort((a, b) => b[0] - a[0]);
   for (const it of items) it[1]();
   return E;
 }
 function normalCamera(px, pz, camX) {
   V.W = W; V.H = H; V.F = Math.min(W * 0.95, H * 0.85); V.ctx = mainCtx;
-  setCamera(camX, 2.3, pz - 3.0, 0, 12 * RAD);
+  setCamera(camX, 2.0, pz - 2.7, 0, 10 * RAD);
 }
 
 // ---------- ゲームの進行 ----------
@@ -797,7 +986,7 @@ function readInput() {
 }
 
 function update(dt) {
-  if (mode === 'title' || mode === 'howto' || mode === 'custom') { titleZ += 22 * dt; return; }
+  if (mode === 'title' || mode === 'howto' || mode === 'custom') { titleZ += 36 * dt; return; }
   if (mode === 'play') {
     const inp = readInput();
     const n = Math.ceil(dt / (1 / 120)), h = dt / n;
@@ -820,8 +1009,10 @@ function update(dt) {
     return;
   }
   if (mode === 'crash') {
-    crash.u = Math.min(1, crash.u + dt / 2.8);
+    const u0 = crash.u;
+    crash.u = Math.min(1, crash.u + dt / 3.8);
     for (const c of run.cars) c.z += crash.carSpeed * dt * 0.3;
+    updateCrashFx(u0, crash.u, dt);
     Snd.engine(lerp(55 + run.speed / C.SCALE * 2.5, 35, Math.min(1, crash.u * 2)), 0.07 * Math.max(0, 1 - crash.u * 1.6));
     if (crash.u >= 1) showResult();
   }
@@ -845,7 +1036,8 @@ function startCrash() {
     camX0: camX, carSpeed: run.speed * C.CAR_RATIO, dist, newBest: run.lifted && dist > Math.floor(store.best),
     prevBest: Math.floor(store.best)
   };
-  crash.ud = { flip: 0.15, nose: 0.1, hit: 0.06 }[o.type];
+  crash.ud = { flip: 0.11, nose: 0.075, hit: 0.045 }[o.type];
+  crash.fx = { parts: [], marks: [], lastR: null, lastB: null, shake: 0, land: 0, scraping: false };
   crash.riderStart = hipWorld(crashBike(crash.ud));
   crash.riderPitch0 = crashBike(crash.ud).theta * 0.55;
   if (crash.newBest) store.best = dist;
@@ -854,32 +1046,96 @@ function startCrash() {
   mode = 'crash'; Snd.bgmStop(); Snd.crash();
 }
 function crashBike(u) {
-  const c = crash, r = c.rollDir;
+  const c = crash, r = c.rollDir, v = Math.min(1, u / 0.74), sl = easeOut(Math.min(1, u / 0.8));
   let theta = c.th0, roll = c.roll0, yaw = 0, x = c.px, z = c.pz;
   if (c.type === 'flip') {
-    theta = c.th0 + (178 - c.th0) * ease(clamp(u / 0.6, 0, 1));
-    roll = c.roll0 + r * 0.25 * ease(clamp((u - 0.4) / 0.4, 0, 1));
-    z = c.pz + 10 * (1 - (1 - u) * (1 - u));
+    theta = c.th0 + (178 - c.th0) * ease(clamp(v / 0.6, 0, 1));
+    roll = c.roll0 + r * 0.25 * ease(clamp((v - 0.4) / 0.4, 0, 1));
+    z = c.pz + 12 * sl; yaw = r * 0.5 * ease(clamp((u - 0.3) / 0.5, 0, 1));
   } else if (c.type === 'nose') {
-    theta = u < 0.1 ? c.th0 * (1 - u / 0.1) : -4 * ease(clamp((u - 0.1) / 0.1, 0, 1)) * (1 - ease(clamp((u - 0.3) / 0.2, 0, 1)));
-    roll = lerp(c.roll0, r * 1.38, ease(clamp((u - 0.08) / 0.45, 0, 1)));
-    z = c.pz + 15 * (1 - (1 - u) * (1 - u)); x = c.px + r * 0.8 * easeOut(u); yaw = r * 0.3 * ease(u);
+    theta = v < 0.1 ? c.th0 * (1 - v / 0.1) : -4 * ease(clamp((v - 0.1) / 0.1, 0, 1)) * (1 - ease(clamp((v - 0.3) / 0.2, 0, 1)));
+    roll = lerp(c.roll0, r * 1.38, ease(clamp((v - 0.08) / 0.45, 0, 1)));
+    z = c.pz + 17 * sl; x = c.px + r * 1.2 * sl; yaw = r * 0.9 * ease(u);
   } else {
-    theta = c.th0 * (1 - ease(clamp(u / 0.2, 0, 1)));
-    roll = lerp(c.roll0, r * 1.32, ease(clamp((u - 0.1) / 0.45, 0, 1)));
-    z = c.pz + 1.6 * easeOut(clamp(u / 0.3, 0, 1)); x = c.px + r * 0.7 * ease(u); yaw = -r * 0.6 * ease(u);
+    theta = c.th0 * (1 - ease(clamp(v / 0.2, 0, 1)));
+    roll = lerp(c.roll0, r * 1.32, ease(clamp((v - 0.1) / 0.45, 0, 1)));
+    z = c.pz + 3 * easeOut(clamp(u / 0.5, 0, 1)); x = c.px + r * 0.9 * ease(u); yaw = -r * 0.8 * ease(u);
   }
-  return { pos: [x, 0, z], theta, roll, yaw };
+  return { pos: [clamp(x, -4.8, 4.8), 0, z], theta, roll, yaw };
 }
+// パンダ：投げ出される → 1回はねる → ゴロゴロ転がりながら道路を引きずられる → 倒れて目を回す
+const CR_PLAN = {
+  flip: { L1: [0.3, 3.0], L2: [0.5, 4.6], Le: [0.9, 10.5], H: 1.6, P: 450, rollAir: 0 },
+  nose: { L1: [-0.6, 5.5], L2: [-0.9, 7.6], Le: [-1.6, 15], H: 1.2, P: -270, rollAir: 0 },
+  hit: { L1: [1.9, 1.2], L2: [2.4, 2.3], Le: [3.0, 7], H: 1.0, P: 90, rollAir: Math.PI }
+};
 function crashRider(u) {
   const c = crash; if (u < c.ud) return null;
-  const k = ease(clamp((u - c.ud) / (0.75 - c.ud), 0, 1)), r = c.rollDir, s0 = c.riderStart;
-  let end, arc, p1;
-  if (c.type === 'flip') { end = [c.px + 0.4 * r, 0.15, c.pz + 2.4]; arc = 1.0; p1 = 360; }
-  else if (c.type === 'nose') { end = [c.px - r * 0.7, 0.15, c.pz + 6.8]; arc = 0.8; p1 = -360; }
-  else { end = [c.px + r * 1.7, 0.15, c.pz - 0.4]; arc = 1.3; p1 = 360; }
-  const p0 = c.riderPitch0;
-  return { pos: [lerp(s0[0], end[0], k), lerp(s0[1], end[1], k) + arc * Math.sin(Math.PI * k), lerp(s0[2], end[2], k)], yaw: 0, pitch: lerp(p0, p1, k) };
+  const r = c.rollDir, s0 = c.riderStart, P = CR_PLAN[c.type];
+  const a1 = c.ud + 0.12, a2 = a1 + 0.08, a3 = 0.8;
+  const at = (L) => [clamp(c.px + L[0] * r, -4.6, 4.6), c.pz + L[1]];
+  const L1 = at(P.L1), L2 = at(P.L2), Le = at(P.Le), rollAir = P.rollAir * r, rollEnd = r * Math.PI * 4;
+  let x, y, z, pitch, roll, yaw = 0, sprawl = 1, dragging = false;
+  if (u < a1) {
+    const k = (u - c.ud) / (a1 - c.ud), ke = ease(k);
+    x = lerp(s0[0], L1[0], k); z = lerp(s0[2], L1[1], k); y = lerp(s0[1], 0.28, k) + P.H * Math.sin(Math.PI * k);
+    pitch = lerp(c.riderPitch0, P.P, ke); roll = rollAir * ke; sprawl = 0.3 + 0.7 * ke;
+  } else {
+    const q = easeOut(clamp((u - a1) / (a3 - a1), 0, 1));
+    pitch = P.P; roll = rollAir + (rollEnd - rollAir) * q; yaw = r * 0.5 * q;
+    if (u < a2) {
+      const k = (u - a1) / (a2 - a1);
+      x = lerp(L1[0], L2[0], k); z = lerp(L1[1], L2[1], k); y = 0.28 + 0.5 * Math.sin(Math.PI * k);
+    } else {
+      const k = easeOut(clamp((u - a2) / (a3 - a2), 0, 1));
+      x = lerp(L2[0], Le[0], k); z = lerp(L2[1], Le[1], k); y = 0.28; dragging = u < a3;
+    }
+  }
+  return {
+    pos: [x, y, z], yaw, pitch, roll, sprawl, dragging,
+    hurt: u >= a1, wiggle: u > a3 ? 0.35 : 0, stars: clamp((u - a3 + 0.03) / 0.06, 0, 1),
+    land: u >= a1 ? (u >= a2 ? 2 : 1) : 0
+  };
+}
+function updateCrashFx(u0, u1, dt) {
+  const fx = crash.fx; if (dt <= 0) return;
+  const R = Math.random;
+  const emit = (p, vel, rate, kind) => {
+    let n = rate * dt; while (n > 0) { if (n >= 1 || R() < n) {
+      if (fx.parts.length > 260) fx.parts.shift();
+      fx.parts.push(kind === 'spark'
+        ? { kind, p: [p[0] + (R() - 0.5) * 0.4, 0.05, p[2] + (R() - 0.5) * 0.4], v: [vel[0] * 0.4 + (R() - 0.5) * 5, 1 + R() * 3, vel[2] * 0.4 - R() * 4], age: 0, life: 0.25 + R() * 0.35 }
+        : { kind, p: [p[0] + (R() - 0.5) * 0.5, 0.15, p[2] + (R() - 0.5) * 0.5], v: [(R() - 0.5) * 1.2, 0.4 + R() * 0.6, vel[2] * 0.15], age: 0, life: 0.7 + R() * 0.6, size: 0.5 + R() * 0.6 });
+    } n -= 1; }
+  };
+  // パンダ
+  const a = crashRider(u0), b = crashRider(u1);
+  if (b) {
+    if (b.land > fx.land) { fx.land = b.land; fx.shake = b.land === 1 ? 0.14 : 0.08; Snd.thud(b.land === 1 ? 1 : 0.6); }
+    if (b.dragging && !fx.scraping) { fx.scraping = true; Snd.scrape(); }
+    if (a && b.dragging) {
+      const vel = [(b.pos[0] - a.pos[0]) / dt, 0, (b.pos[2] - a.pos[2]) / dt], sp = Math.hypot(vel[0], vel[2]);
+      emit(b.pos, vel, Math.min(90, sp * 14), 'spark');
+      emit(b.pos, vel, Math.min(26, sp * 5), 'dust');
+      const last = fx.lastR;
+      if (!last || Math.abs(b.pos[2] - last[1]) > 0.25) { if (last) fx.marks.push([(b.pos[0] + last[0]) / 2, last[1], 0, b.pos[2], 0.26, 0.28]); fx.lastR = [b.pos[0], b.pos[2]]; }
+    }
+  }
+  // バイク（横だおしですべる間）
+  const ba = crashBike(u0), bb = crashBike(u1);
+  const bsp = Math.hypot(bb.pos[0] - ba.pos[0], bb.pos[2] - ba.pos[2]) / dt;
+  if (u1 > 0.1 && bsp > 0.4 && (Math.abs(bb.roll) > 0.9 || crash.type === 'flip')) {
+    emit(bb.pos, [0, 0, bsp], Math.min(70, bsp * 10), 'spark');
+    const last = fx.lastB;
+    if (!last || Math.abs(bb.pos[2] - last[1]) > 0.25) { if (last) fx.marks.push([(bb.pos[0] + last[0]) / 2, last[1], 0, bb.pos[2], 0.08, 0.35]); fx.lastB = [bb.pos[0], bb.pos[2]]; }
+  }
+  for (const s of fx.parts) {
+    s.age += dt; s.v[1] -= (s.kind === 'spark' ? 9.8 : 0.3) * dt;
+    s.p[0] += s.v[0] * dt; s.p[1] += s.v[1] * dt; s.p[2] += s.v[2] * dt;
+    if (s.p[1] < 0.02) { s.p[1] = 0.02; s.v[1] *= -0.3; s.v[0] *= 0.6; s.v[2] *= 0.6; }
+  }
+  fx.parts = fx.parts.filter(s => s.age < s.life);
+  fx.shake *= Math.exp(-dt * 7);
 }
 function showResult() {
   mode = 'result'; resultAt = performance.now();
@@ -910,22 +1166,38 @@ function render(dt) {
   // 転倒（スローモーション）と結果
   const u = crash.u, bp = crashBike(u), rp = crashRider(u);
   const e = ease(clamp(u / 0.7, 0, 1));
-  const T = rp ? [lerp(bp.pos[0], rp.pos[0], 0.4), 0, lerp(bp.pos[2], rp.pos[2], 0.4)] : bp.pos;
-  const a = crash.side * 1.15 * e, d = 3.0 + 3.8 * e, h = 2.3 - 0.7 * e;
+  const zin = rp ? ease(clamp((u - 0.8) / 0.14, 0, 1)) : 0;
+  const wR = 0.5 + 0.5 * zin;
+  const T = rp ? [lerp(bp.pos[0], rp.pos[0], wR), 0, lerp(bp.pos[2], rp.pos[2], wR)] : bp.pos;
+  const narrow = clamp(H / W - 1, 0, 1);
+  const d = (3.0 + (3.8 + narrow * 3.2) * e) * (1 - 0.55 * zin), h = (2.3 - 0.7 * e + narrow * 0.6 * e) * (1 - 0.35 * zin);
+  // カメラは道路の壁より内側に置く（壁のかげで見えなくならないように）
+  const room = Math.max(0.5, 5.3 - crash.side * T[0]);
+  const a = crash.side * Math.min(1.15 * e, Math.asin(Math.min(1, room / d)));
   V.W = W; V.H = H; V.F = Math.min(W * 0.95, H * 0.85); V.ctx = mainCtx;
-  setCamera(T[0] + d * Math.sin(a) + (crash.camX0 - crash.px) * (1 - e), h, T[2] - d * Math.cos(a), -a, lerp(12 * RAD, Math.atan2(h - 0.5, d), e));
-  renderWorld({ phase: WR.phaseFor(run.dist), focusZ: T[2], pose: bp, rider: rp, skin: skinColors(), cars: run.cars, lifted: run.lifted, startZ: run.startZ, best: crash.prevBest });
+  const shk = crash.fx ? crash.fx.shake : 0, tt = performance.now() / 1000;
+  setCamera(T[0] + d * Math.sin(a) + (crash.camX0 - crash.px) * (1 - e) + Math.sin(tt * 71) * shk, h + Math.cos(tt * 63) * shk, T[2] - d * Math.cos(a), -a, lerp(12 * RAD, Math.atan2(h - 0.5, d), e));
+  renderWorld({ phase: WR.phaseFor(run.dist), focusZ: T[2], pose: bp, rider: rp, fx: crash.fx, skin: skinColors(), cars: run.cars, lifted: run.lifted, startZ: run.startZ, best: crash.prevBest });
   if (mode === 'crash') { ctx.fillStyle = `rgba(0,0,0,${0.12 * Math.sin(Math.PI * Math.min(1, u * 1.2))})`; ctx.fillRect(0, 0, W, H); }
 }
 function drawSpeedLines() {
-  const sv = run.speed / C.SCALE;
-  const ctx = mainCtx, a = 0.06 + clamp((sv - 10) / 10, 0, 1) * 0.16, t = performance.now() / 1000;
-  ctx.strokeStyle = `rgba(255,255,255,${a})`; ctx.lineWidth = 2;
-  for (let i = 0; i < 10; i++) {
-    const side = i % 2 ? 1 : -1, yy = H * (0.2 + hash(i) * 0.6), ph = (t * 1.6 + hash(i + 20)) % 1;
-    const x0 = side > 0 ? W * (0.86 + ph * 0.1) : W * (0.14 - ph * 0.1), len = W * 0.06;
-    ctx.beginPath(); ctx.moveTo(x0, yy); ctx.lineTo(x0 + side * len, yy + (yy - H * 0.45) * 0.08); ctx.stroke();
+  // 消失点から外へ飛んでいく線（速いほど多く・濃く）
+  const sv = run.speed / C.SCALE, k = clamp((sv - 8) / 12, 0, 1);
+  const ctx = mainCtx, t = performance.now() / 1000;
+  const cx = W / 2, cy = H / 2 - Math.tan(V.cam.pitch) * V.F, R = Math.hypot(W, H) * 0.6;
+  const n = Math.round(14 + k * 16);
+  ctx.save(); ctx.lineCap = 'round';
+  for (let i = 0; i < n; i++) {
+    let ang = hash(i * 3.7) * Math.PI * 2;
+    // 道路の正面（下の真ん中）は避ける
+    if (Math.sin(ang) > 0.55 && Math.abs(Math.cos(ang)) < 0.6) ang += Math.PI * 0.45;
+    const ph = (t * (2.2 + hash(i) * 1.6) + hash(i + 20)) % 1;
+    const r0 = R * (0.35 + ph * 0.75), r1 = r0 + R * (0.08 + k * 0.1) * (0.5 + ph);
+    ctx.strokeStyle = `rgba(255,255,255,${(0.1 + k * 0.22) * Math.sin(ph * Math.PI)})`;
+    ctx.lineWidth = 1 + ph * 2.5;
+    ctx.beginPath(); ctx.moveTo(cx + Math.cos(ang) * r0, cy + Math.sin(ang) * r0 * 0.8); ctx.lineTo(cx + Math.cos(ang) * r1, cy + Math.sin(ang) * r1 * 0.8); ctx.stroke();
   }
+  ctx.restore();
 }
 function roundRect(ctx, x, y, w, h, r) { ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
 function drawHUD(E) {
@@ -1090,13 +1362,16 @@ function frame(ts) {
       if (countdown <= 0) { paused = false; countdown = 0; $('cd').classList.remove('show'); Snd.resume(); }
     }
   } else update(dt);
+  const r0 = performance.now();
   try { render(dt); } catch (err) { console.error(err); }
+  perf.ms = perf.ms * 0.9 + (performance.now() - r0) * 0.1;
   if (mode === 'custom') renderPreview(ts / 1000);
   requestAnimationFrame(frame);
 }
+const perf = { ms: 0 };
 refreshTitle();
 requestAnimationFrame(frame);
-window.__WR_DEBUG = { get mode() { return mode; }, get run() { return run; }, get store() { return store; }, input, startRun, goTitle };
+window.__WR_DEBUG = { get mode() { return mode; }, get run() { return run; }, get store() { return store; }, input, startRun, goTitle, perf, get crash() { return crash; }, crashBike, crashRider, tc, pj, V, renderOnce: () => { const t = performance.now(); render(0.016); return performance.now() - t; } };
 })();
 </script>
 </body>
