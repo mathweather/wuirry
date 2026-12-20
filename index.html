@@ -974,7 +974,7 @@ function renderWorld(sc) {
   }
   for (const c of sc.cars) add([c.x, 0.8, c.z + TYPES[c.type].len / 2], () => drawCar(c, E));
   add([sc.pose.pos[0], 0.8, sc.pose.pos[2] + 0.5], () => drawPlayer(sc.pose, sc.skin, !sc.rider, E));
-  if (sc.rider) add([sc.rider.pos[0], 0.5, sc.rider.pos[2]], () => drawRiderFree(sc.rider, sc.skin));
+  if (sc.rider) add([sc.rider.pos[0], 0.5, sc.rider.pos[2]], () => drawRagdoll(sc.rider, sc.skin));
   if (sc.fx) add([sc.pose.pos[0], 0.3, sc.focusZ], () => drawCrashFx(sc.fx, E), -50);
   items.sort((a, b) => b[0] - a[0]);
   for (const it of items) it[1]();
@@ -1049,12 +1049,15 @@ function update(dt) {
     return;
   }
   if (mode === 'crash') {
-    const u0 = crash.u;
-    crash.u = Math.min(1, crash.u + dt / 3.8);
-    for (const c of run.cars) c.z += crash.carSpeed * dt * 0.3;
-    updateCrashFx(u0, crash.u, dt);
-    Snd.engine(lerp(55 + run.speed / C.SCALE * 2.5, 35, Math.min(1, crash.u * 2)), 0.07 * Math.max(0, 1 - crash.u * 1.6));
-    if (crash.u >= 1) showResult();
+    crash.t += dt; crash.uPrev = crash.u; crash.u = Math.min(1, crash.t / 7);
+    if (!crash.rag && crash.u >= crash.ud) crash.rag = ragInit(crash);
+    const g = crash.rag;
+    // 空中はとてもゆっくり、地面に落ちてから少しずつ速く
+    if (g) ragAdvance(g, dt, g.landed ? lerp(0.36, 0.7, clamp(g.landT / 1.2, 0, 1)) : 0.36);
+    for (const c of run.cars) c.z += crash.carSpeed * dt * 0.2;
+    updateCrashFx(dt);
+    Snd.engine(lerp(55 + run.speed / C.SCALE * 2.5, 35, Math.min(1, crash.u * 3)), 0.07 * Math.max(0, 1 - crash.u * 2.5));
+    if ((g && g.restReal >= 2.0) || crash.t >= 11) showResult();
   }
 }
 let passedBest = false;
@@ -1077,13 +1080,155 @@ function startCrash() {
     prevBest: Math.floor(store.best)
   };
   crash.ud = { flip: 0.11, nose: 0.075, hit: 0.045 }[o.type];
-  crash.fx = { parts: [], marks: [], lastR: null, lastB: null, shake: 0, land: 0, scraping: false };
-  crash.riderStart = hipWorld(crashBike(crash.ud));
-  crash.riderPitch0 = crashBike(crash.ud).theta * 0.55;
+  crash.fx = { parts: [], marks: [], lastR: null, lastB: null, shake: 0, lastImpact: -1, scraping: false };
+  crash.t = 0; crash.uPrev = 0; crash.rag = null;
   if (crash.newBest) store.best = dist;
   store.tutorialDone = true; tut = null;
   saveStore();
   mode = 'crash'; Snd.bgmStop(); Snd.windOff(); Snd.crash();
+}
+// ---------- 吹っ飛ぶパンダ（関節でつながった体を、重力とぶつかりで動かす） ----------
+// 0頭 1首 2腰 3左肩 4右肩 5左ひじ 6右ひじ 7左手 8右手 9左もも 10右もも 11左ひざ 12右ひざ 13左足 14右足
+const RAG_R = [0.25, 0.12, 0.2, 0.15, 0.15, 0.1, 0.1, 0.09, 0.09, 0.13, 0.13, 0.11, 0.11, 0.1, 0.1];
+const RAG_TORSO = [[1, 2], [3, 4], [9, 10], [3, 9], [4, 10], [3, 10], [4, 9], [1, 3], [1, 4], [0, 1], [0, 3], [0, 4], [2, 9], [2, 10], [2, 3], [2, 4], [0, 2]];
+const RAG_LIMB = [[3, 5], [5, 7], [4, 6], [6, 8], [9, 11], [11, 13], [10, 12], [12, 14]];
+const RAG_MIN = [[3, 7, 0.22], [4, 8, 0.22], [9, 13, 0.32], [10, 14, 0.32], [0, 7, 0.3], [0, 8, 0.3], [2, 11, 0.25], [2, 12, 0.25]];
+// 転び方ごとの飛び出し方（m/秒）：体全体・上半身に足す分・下半身に足す分
+const RAG_LAUNCH = {
+  nose: { base: [1.4, 5.4, 9.5], upper: [0, 0.5, 4.5], lower: [0, 2.5, -2.5] },
+  flip: { base: [0.9, 5.2, 3.2], upper: [0, 0.8, -4.5], lower: [0, 1.5, 3.5] },
+  hit: { base: [3.2, 5.8, 6.5], upper: [0, 0.5, 5.0], lower: [0, 3.0, -3.0] }
+};
+const RAG_H = 1 / 240;
+function ragInit(c) {
+  const bp = crashBike(c.ud), btf = makeTf(bp.pos, bp.yaw, bp.theta * RAD, bp.roll);
+  const hip = btf.p([0, 0.95, 0.42]), rtf = makeTf(hip, bp.yaw, bp.theta * 0.55 * RAD, bp.roll);
+  const P = new Array(15);
+  P[0] = rtf.p([0, 0.72, 0.2]); P[1] = rtf.p([0, 0.4, 0.12]); P[2] = rtf.p([0, 0.1, 0]);
+  for (const [s, i] of [[-1, 0], [1, 1]]) {
+    P[3 + i] = rtf.p([s * 0.2, 0.42, 0.14]);
+    P[7 + i] = btf.p([s * 0.32, 1.04, 1.12]);
+    P[5 + i] = [(P[3 + i][0] + P[7 + i][0]) / 2 + s * 0.08, (P[3 + i][1] + P[7 + i][1]) / 2 - 0.1, (P[3 + i][2] + P[7 + i][2]) / 2];
+    P[9 + i] = rtf.p([s * 0.13, 0.02, 0]);
+    P[11 + i] = btf.p([s * 0.25, 0.82, 0.78]);
+    P[13 + i] = btf.p([s * 0.22, 0.45, 0.55]);
+  }
+  const L = RAG_LAUNCH[c.type], r = c.rollDir, R = Math.random;
+  const Q = P.map((p, i) => {
+    const up = [0, 1, 3, 4, 5, 6, 7, 8].includes(i), low = i >= 9;
+    const v = [L.base[0] * r, L.base[1], L.base[2]];
+    const add = up ? L.upper : low ? L.lower : [0, 0, 0];
+    v[0] += add[0] * r; v[1] += add[1]; v[2] += add[2];
+    if ([5, 6, 7, 8, 11, 12, 13, 14].includes(i)) { v[0] += (R() - 0.5) * 5; v[1] += (R() - 0.5) * 4; v[2] += (R() - 0.5) * 4; }
+    return [p[0] - v[0] * RAG_H, p[1] - v[1] * RAG_H, p[2] - v[2] * RAG_H];
+  });
+  const len = (a, b) => Math.hypot(P[a][0] - P[b][0], P[a][1] - P[b][1], P[a][2] - P[b][2]);
+  const sticks = RAG_TORSO.concat(RAG_LIMB).map(([a, b]) => [a, b, len(a, b)]);
+  return { P: P.map(p => p.slice()), Q, sticks, acc: 0, landed: false, landT: 0, rest: false, restSim: 0, restReal: 0, lastImpact: -1, simT: 0, contact: null, impacts: [] };
+}
+function ragStep(g) {
+  const P = g.P, Q = g.Q, h2 = RAG_H * RAG_H;
+  for (let i = 0; i < 15; i++) {
+    const p = P[i], q = Q[i], air = p[1] > RAG_R[i] + 0.02 ? 0.999 : 1;
+    const vx = (p[0] - q[0]) * air, vy = (p[1] - q[1]) * air, vz = (p[2] - q[2]) * air;
+    q[0] = p[0]; q[1] = p[1]; q[2] = p[2];
+    p[0] += vx; p[1] += vy - 9.8 * h2; p[2] += vz;
+  }
+  for (let it = 0; it < 8; it++) {
+    for (const [a, b, L] of g.sticks) {
+      const pa = P[a], pb = P[b], dx = pb[0] - pa[0], dy = pb[1] - pa[1], dz = pb[2] - pa[2];
+      const d = Math.hypot(dx, dy, dz) || 1e-6, k = (d - L) / d * 0.5;
+      pa[0] += dx * k; pa[1] += dy * k; pa[2] += dz * k; pb[0] -= dx * k; pb[1] -= dy * k; pb[2] -= dz * k;
+    }
+    for (const [a, b, m] of RAG_MIN) {
+      const pa = P[a], pb = P[b], dx = pb[0] - pa[0], dy = pb[1] - pa[1], dz = pb[2] - pa[2];
+      const d = Math.hypot(dx, dy, dz) || 1e-6; if (d >= m) continue;
+      const k = (d - m) / d * 0.5;
+      pa[0] += dx * k; pa[1] += dy * k; pa[2] += dz * k; pb[0] -= dx * k; pb[1] -= dy * k; pb[2] -= dz * k;
+    }
+    // 地面と道路の壁
+    for (let i = 0; i < 15; i++) {
+      const p = P[i], q = Q[i], r = RAG_R[i];
+      if (p[1] < r) {
+        const vy = p[1] - q[1];
+        if (it === 0 && vy < -1.6 * RAG_H && i <= 4) g.impacts.push(-vy / RAG_H);
+        p[1] = r; q[1] = r + vy * 0.38;
+        if (it === 0) { q[0] = lerp(q[0], p[0], 0.012); q[2] = lerp(q[2], p[2], 0.012); }
+      }
+      if (Math.abs(p[0]) > 5.7 - r) { const s = Math.sign(p[0]); const vx = p[0] - q[0]; p[0] = s * (5.7 - r); q[0] = p[0] + vx * 0.3; }
+    }
+  }
+  g.simT += RAG_H;
+}
+// 実際の時間 dt ぶん進める。slow = スローモーションの度合い
+function ragAdvance(g, dt, slow) {
+  g.acc += dt * slow; g.impacts = [];
+  let n = 0;
+  while (g.acc >= RAG_H && n < 60) { ragStep(g); g.acc -= RAG_H; n++; }
+  const P = g.P, Q = g.Q;
+  let vmax = 0, cx = 0, cz = 0, cn = 0, hv = [0, 0];
+  for (let i = 0; i < 15; i++) {
+    const v = Math.hypot(P[i][0] - Q[i][0], P[i][1] - Q[i][1], P[i][2] - Q[i][2]) / RAG_H; vmax = Math.max(vmax, v);
+    if (i <= 4 || i === 9 || i === 10) if (P[i][1] < RAG_R[i] + 0.03) {
+      cx += P[i][0]; cz += P[i][2]; cn++; hv[0] += (P[i][0] - Q[i][0]) / RAG_H; hv[1] += (P[i][2] - Q[i][2]) / RAG_H;
+    }
+  }
+  if (!g.landed && cn > 0 && g.simT > 0.15) { g.landed = true; }
+  if (g.landed) g.landT += dt;
+  const sp = cn ? Math.hypot(hv[0] / cn, hv[1] / cn) : 0;
+  g.contact = cn ? { p: [cx / cn, 0, cz / cn], v: [hv[0] / cn, 0, hv[1] / cn], sp } : null;
+  if (g.landed && vmax < 0.5) g.restSim += dt * slow; else g.restSim = 0;
+  if (g.restSim > 0.25) g.rest = true;
+  if (g.rest) g.restReal += dt;
+}
+// 体の向き（腰を原点に、右・上・前）
+function ragFrame(P) {
+  const o = P[2];
+  let U = [P[1][0] - o[0], P[1][1] - o[1], P[1][2] - o[2]];
+  const ul = Math.hypot(...U) || 1; U = U.map(x => x / ul);
+  let Rr = [P[4][0] - P[3][0] + P[10][0] - P[9][0], P[4][1] - P[3][1] + P[10][1] - P[9][1], P[4][2] - P[3][2] + P[10][2] - P[9][2]];
+  const dt = Rr[0] * U[0] + Rr[1] * U[1] + Rr[2] * U[2];
+  Rr = [Rr[0] - U[0] * dt, Rr[1] - U[1] * dt, Rr[2] - U[2] * dt];
+  const rl = Math.hypot(...Rr) || 1; Rr = Rr.map(x => x / rl);
+  const F = [Rr[1] * U[2] - Rr[2] * U[1], Rr[2] * U[0] - Rr[0] * U[2], Rr[0] * U[1] - Rr[1] * U[0]];
+  const r = v => [Rr[0] * v[0] + U[0] * v[1] + F[0] * v[2], Rr[1] * v[0] + U[1] * v[1] + F[1] * v[2], Rr[2] * v[0] + U[2] * v[1] + F[2] * v[2]];
+  const local = w => { const d = [w[0] - o[0], w[1] - o[1], w[2] - o[2]]; return [d[0] * Rr[0] + d[1] * Rr[1] + d[2] * Rr[2], d[0] * U[0] + d[1] * U[1] + d[2] * U[2], d[0] * F[0] + d[1] * F[1] + d[2] * F[2]]; };
+  return { r, local, p: v => { const w = r(v); return [w[0] + o[0], w[1] + o[1], w[2] + o[2]]; } };
+}
+// 吹っ飛ぶパンダを描く（遠い手足 → 体と頭 → 近い手足 の順）
+function drawRagdoll(rp, skin) {
+  const P = rp.rag.P, tf = ragFrame(P), jacket = hx(skin.jacket);
+  const segs = [];
+  for (const [a, b, c, th1, th2, rr] of [[3, 5, 7, 0.17, 0.17, 0.09], [4, 6, 8, 0.17, 0.17, 0.09], [9, 11, 13, 0.22, 0.19, 0.1], [10, 12, 14, 0.22, 0.19, 0.1]]) {
+    segs.push({ d: tc(P[b])[2], f: () => { drawBeam(P[a], P[b], th1, PANDA_BLACK); drawBeam(P[b], P[c], th2, PANDA_BLACK); drawBall(P[c], rr, PANDA_BLACK); } });
+  }
+  const bodyD = tc(P[1])[2] * 0.5 + tc(P[2])[2] * 0.5;
+  segs.sort((x, y) => y.d - x.d);
+  for (const s of segs) if (s.d >= bodyD) s.f();
+  const neckL = tf.local(P[1]), headL = tf.local(P[0]);
+  drawPanda(tf, jacket, skin.scarf, [0, 0, 0], neckL, headL);
+  for (const s of segs) if (s.d < bodyD) s.f();
+  const headW = P[0], hd = tc(headW)[2], t = performance.now() / 1000;
+  if (rp.hurt) {
+    for (const [x, y] of [[0.12, 0.12], [-0.1, 0.22], [0.05, 0.04]]) { const w = tf.p([x, y, 0.27]); if (tc(w)[2] < tc(tf.p([0, 0.15, 0]))[2]) drawBall(w, 0.055, [112, 98, 86]); }
+    const tape = [236, 196, 150];
+    for (const [off, ang] of [[[0.1, 0.2, 0.1], 0.6], [[-0.14, -0.08, 0.19], -0.4]]) {
+      const c = [headL[0] + off[0], headL[1] + off[1], headL[2] + off[2]], w = tf.p(c);
+      if (tc(w)[2] > hd + 0.02) continue;
+      for (const a of [ang, ang + Math.PI / 2]) {
+        const dx = Math.cos(a) * 0.09, dy = Math.sin(a) * 0.09;
+        drawBeam(tf.p([c[0] - dx, c[1] - dy, c[2] + 0.02]), tf.p([c[0] + dx, c[1] + dy, c[2] + 0.02]), 0.06, tape, 1.1);
+      }
+    }
+  }
+  if (rp.stars > 0) {
+    const q = tc([headW[0], headW[1] + 0.45, headW[2]]); if (q[2] < 0.3) return;
+    const p = pj(q), R = 0.38 * V.F / q[2], ctx = V.ctx;
+    ctx.save(); ctx.globalAlpha = Math.min(1, rp.stars); ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = `${Math.max(8, 0.24 * V.F / q[2])}px sans-serif`; ctx.fillStyle = '#ffd23f';
+    for (let i = 0; i < 3; i++) { const a = t * 3.2 + i * Math.PI * 2 / 3; ctx.fillText('★', p[0] + Math.cos(a) * R, p[1] + Math.sin(a) * R * 0.35); }
+    ctx.restore();
+  }
 }
 function crashBike(u) {
   const c = crash, r = c.rollDir, v = Math.min(1, u / 0.74), sl = easeOut(Math.min(1, u / 0.8));
@@ -1103,69 +1248,37 @@ function crashBike(u) {
   }
   return { pos: [clamp(x, -4.8, 4.8), 0, z], theta, roll, yaw };
 }
-// パンダ：投げ出される → 1回はねる → ゴロゴロ転がりながら道路を引きずられる → 倒れて目を回す
-const CR_PLAN = {
-  flip: { L1: [0.3, 3.0], L2: [0.5, 4.6], Le: [0.9, 10.5], H: 1.6, P: 450, rollAir: 0 },
-  nose: { L1: [-0.6, 5.5], L2: [-0.9, 7.6], Le: [-1.6, 15], H: 1.2, P: -270, rollAir: 0 },
-  hit: { L1: [1.9, 1.2], L2: [2.4, 2.3], Le: [3.0, 7], H: 1.0, P: 90, rollAir: Math.PI }
-};
-function crashRider(u) {
-  const c = crash; if (u < c.ud) return null;
-  const r = c.rollDir, s0 = c.riderStart, P = CR_PLAN[c.type];
-  const a1 = c.ud + 0.12, a2 = a1 + 0.08, a3 = 0.8;
-  const at = (L) => [clamp(c.px + L[0] * r, -4.6, 4.6), c.pz + L[1]];
-  const L1 = at(P.L1), L2 = at(P.L2), Le = at(P.Le), rollAir = P.rollAir * r, rollEnd = r * Math.PI * 4;
-  let x, y, z, pitch, roll, yaw = 0, sprawl = 1, dragging = false;
-  if (u < a1) {
-    const k = (u - c.ud) / (a1 - c.ud), ke = ease(k);
-    x = lerp(s0[0], L1[0], k); z = lerp(s0[2], L1[1], k); y = lerp(s0[1], 0.28, k) + P.H * Math.sin(Math.PI * k);
-    pitch = lerp(c.riderPitch0, P.P, ke); roll = rollAir * ke; sprawl = 0.3 + 0.7 * ke;
-  } else {
-    const q = easeOut(clamp((u - a1) / (a3 - a1), 0, 1));
-    pitch = P.P; roll = rollAir + (rollEnd - rollAir) * q; yaw = r * 0.5 * q;
-    if (u < a2) {
-      const k = (u - a1) / (a2 - a1);
-      x = lerp(L1[0], L2[0], k); z = lerp(L1[1], L2[1], k); y = 0.28 + 0.5 * Math.sin(Math.PI * k);
-    } else {
-      const k = easeOut(clamp((u - a2) / (a3 - a2), 0, 1));
-      x = lerp(L2[0], Le[0], k); z = lerp(L2[1], Le[1], k); y = 0.28; dragging = u < a3;
-    }
-  }
-  return {
-    pos: [x, y, z], yaw, pitch, roll, sprawl, dragging,
-    hurt: u >= a1, wiggle: u > a3 ? 0.35 : 0, stars: clamp((u - a3 + 0.03) / 0.06, 0, 1),
-    land: u >= a1 ? (u >= a2 ? 2 : 1) : 0
-  };
-}
-function updateCrashFx(u0, u1, dt) {
+function updateCrashFx(dt) {
   const fx = crash.fx; if (dt <= 0) return;
   const R = Math.random;
   const emit = (p, vel, rate, kind) => {
     let n = rate * dt; while (n > 0) { if (n >= 1 || R() < n) {
       if (fx.parts.length > 260) fx.parts.shift();
       fx.parts.push(kind === 'spark'
-        ? { kind, p: [p[0] + (R() - 0.5) * 0.4, 0.05, p[2] + (R() - 0.5) * 0.4], v: [vel[0] * 0.4 + (R() - 0.5) * 5, 1 + R() * 3, vel[2] * 0.4 - R() * 4], age: 0, life: 0.25 + R() * 0.35 }
-        : { kind, p: [p[0] + (R() - 0.5) * 0.5, 0.15, p[2] + (R() - 0.5) * 0.5], v: [(R() - 0.5) * 1.2, 0.4 + R() * 0.6, vel[2] * 0.15], age: 0, life: 0.7 + R() * 0.6, size: 0.5 + R() * 0.6 });
+        ? { kind, p: [p[0] + (R() - 0.5) * 0.4, 0.05, p[2] + (R() - 0.5) * 0.4], v: [vel[0] * 0.3 + (R() - 0.5) * 4, 0.8 + R() * 2.5, vel[2] * 0.3 - R() * 3], age: 0, life: 0.3 + R() * 0.4 }
+        : { kind, p: [p[0] + (R() - 0.5) * 0.5, 0.15, p[2] + (R() - 0.5) * 0.5], v: [(R() - 0.5) * 0.8, 0.3 + R() * 0.5, vel[2] * 0.1], age: 0, life: 0.9 + R() * 0.8, size: 0.5 + R() * 0.7 });
     } n -= 1; }
   };
-  // パンダ
-  const a = crashRider(u0), b = crashRider(u1);
-  if (b) {
-    if (b.land > fx.land) { fx.land = b.land; fx.shake = b.land === 1 ? 0.14 : 0.08; Snd.thud(b.land === 1 ? 1 : 0.6); }
-    if (b.dragging && !fx.scraping) { fx.scraping = true; Snd.scrape(); }
-    if (a && b.dragging) {
-      const vel = [(b.pos[0] - a.pos[0]) / dt, 0, (b.pos[2] - a.pos[2]) / dt], sp = Math.hypot(vel[0], vel[2]);
-      emit(b.pos, vel, Math.min(90, sp * 14), 'spark');
-      emit(b.pos, vel, Math.min(26, sp * 5), 'dust');
-      const last = fx.lastR;
-      if (!last || Math.abs(b.pos[2] - last[1]) > 0.25) { if (last) fx.marks.push([(b.pos[0] + last[0]) / 2, last[1], 0, b.pos[2], 0.26, 0.28]); fx.lastR = [b.pos[0], b.pos[2]]; }
+  const g = crash.rag;
+  if (g) {
+    for (const v of g.impacts) if (v > 2.2 && crash.t - fx.lastImpact > 0.35) {
+      fx.lastImpact = crash.t; fx.shake = Math.min(0.16, 0.03 + v * 0.015); Snd.thud(Math.min(1, v / 7));
+      const c = g.P[2]; emit([c[0], 0, c[2]], [0, 0, 0], 400 * Math.min(1, v / 6), 'dust');
     }
+    const ct = g.contact;
+    if (ct && ct.sp > 0.8) {
+      if (!fx.scraping) { fx.scraping = true; Snd.scrape(); }
+      emit(ct.p, ct.v, Math.min(70, ct.sp * 12), 'spark');
+      emit(ct.p, ct.v, Math.min(22, ct.sp * 4), 'dust');
+      const last = fx.lastR;
+      if (!last || Math.hypot(ct.p[0] - last[0], ct.p[2] - last[1]) > 0.25) { if (last) fx.marks.push([(ct.p[0] + last[0]) / 2, last[1], 0, ct.p[2], 0.24, 0.26]); fx.lastR = [ct.p[0], ct.p[2]]; }
+    } else fx.lastR = null;
   }
   // バイク（横だおしですべる間）
-  const ba = crashBike(u0), bb = crashBike(u1);
+  const ba = crashBike(crash.uPrev), bb = crashBike(crash.u);
   const bsp = Math.hypot(bb.pos[0] - ba.pos[0], bb.pos[2] - ba.pos[2]) / dt;
-  if (u1 > 0.1 && bsp > 0.4 && (Math.abs(bb.roll) > 0.9 || crash.type === 'flip')) {
-    emit(bb.pos, [0, 0, bsp], Math.min(70, bsp * 10), 'spark');
+  if (crash.u > 0.06 && bsp > 0.3 && (Math.abs(bb.roll) > 0.9 || crash.type === 'flip')) {
+    emit(bb.pos, [0, 0, bsp], Math.min(60, bsp * 14), 'spark');
     const last = fx.lastB;
     if (!last || Math.abs(bb.pos[2] - last[1]) > 0.25) { if (last) fx.marks.push([(bb.pos[0] + last[0]) / 2, last[1], 0, bb.pos[2], 0.08, 0.35]); fx.lastB = [bb.pos[0], bb.pos[2]]; }
   }
@@ -1175,7 +1288,7 @@ function updateCrashFx(u0, u1, dt) {
     if (s.p[1] < 0.02) { s.p[1] = 0.02; s.v[1] *= -0.3; s.v[0] *= 0.6; s.v[2] *= 0.6; }
   }
   fx.parts = fx.parts.filter(s => s.age < s.life);
-  fx.shake *= Math.exp(-dt * 7);
+  fx.shake *= Math.exp(-dt * 6);
 }
 function showResult() {
   mode = 'result'; resultAt = performance.now();
@@ -1205,21 +1318,30 @@ function render(dt) {
     return;
   }
   // 転倒（スローモーション）と結果
-  const u = crash.u, bp = crashBike(u), rp = crashRider(u);
-  const e = ease(clamp(u / 0.7, 0, 1));
-  const zin = rp ? ease(clamp((u - 0.8) / 0.14, 0, 1)) : 0;
-  const wR = 0.5 + 0.5 * zin;
-  const T = rp ? [lerp(bp.pos[0], rp.pos[0], wR), 0, lerp(bp.pos[2], rp.pos[2], wR)] : bp.pos;
+  const { bp, rp, T } = crashCamera(W, H, mainCtx);
+  renderWorld({ phase: WR.phaseFor(run.dist), focusZ: T[2], pose: bp, rider: rp, fx: crash.fx, skin: skinColors(), cars: run.cars, lifted: run.lifted, startZ: run.startZ, best: crash.prevBest });
+  if (mode === 'crash') { ctx.fillStyle = `rgba(0,0,0,${0.12 * Math.sin(Math.PI * Math.min(1, crash.u * 1.2))})`; ctx.fillRect(0, 0, W, H); }
+}
+// 転倒中のカメラ：バイクと吹っ飛ぶパンダの両方が入るように、横から追いかける
+function crashCamera(W, H, cctx) {
+  const u = crash.u, bp = crashBike(u), g = crash.rag;
+  const pel = g ? g.P[2] : hipWorld(bp);
+  const rp = g ? { rag: g, pos: pel, hurt: g.landed, stars: g.rest ? clamp(g.restReal / 0.5, 0, 1) : 0 } : null;
+  const e = ease(clamp(crash.t / 1.4, 0, 1));
+  const zin = g && g.rest ? ease(clamp(g.restReal / 1.0, 0, 1)) : 0;
+  const wR = 0.88 + 0.12 * zin;
+  const T = [lerp(bp.pos[0], pel[0], wR), 0, lerp(bp.pos[2], pel[2], wR)];
+  const ty = clamp(pel[1] * 0.5, 0, 1.6) * (1 - zin), sep = Math.hypot(bp.pos[0] - pel[0], bp.pos[2] - pel[2]);
   const narrow = clamp(H / W - 1, 0, 1);
-  const d = (3.0 + (3.8 + narrow * 3.2) * e) * (1 - 0.55 * zin), h = (2.3 - 0.7 * e + narrow * 0.6 * e) * (1 - 0.35 * zin);
+  const d = (2.6 + (1.7 + narrow * 1.1 + (1 - narrow) * 0.9) * e) * (1 - 0.3 * zin);
+  const h = (2.1 - 0.6 * e + narrow * 0.4 * e) * (1 - 0.3 * zin) + ty * 0.8;
   // カメラは道路の壁より内側に置く（壁のかげで見えなくならないように）
   const room = Math.max(0.5, 5.3 - crash.side * T[0]);
   const a = crash.side * Math.min(1.15 * e, Math.asin(Math.min(1, room / d)));
-  V.W = W; V.H = H; V.F = Math.min(W * 0.95, H * 0.85); V.ctx = mainCtx;
+  V.W = W; V.H = H; V.F = Math.min(W * 0.95, H * 0.85); V.ctx = cctx;
   const shk = crash.fx ? crash.fx.shake : 0, tt = performance.now() / 1000;
-  setCamera(T[0] + d * Math.sin(a) + (crash.camX0 - crash.px) * (1 - e) + Math.sin(tt * 71) * shk, h + Math.cos(tt * 63) * shk, T[2] - d * Math.cos(a), -a, lerp(12 * RAD, Math.atan2(h - 0.5, d), e));
-  renderWorld({ phase: WR.phaseFor(run.dist), focusZ: T[2], pose: bp, rider: rp, fx: crash.fx, skin: skinColors(), cars: run.cars, lifted: run.lifted, startZ: run.startZ, best: crash.prevBest });
-  if (mode === 'crash') { ctx.fillStyle = `rgba(0,0,0,${0.12 * Math.sin(Math.PI * Math.min(1, u * 1.2))})`; ctx.fillRect(0, 0, W, H); }
+  setCamera(T[0] + d * Math.sin(a) + (crash.camX0 - crash.px) * (1 - e) + Math.sin(tt * 71) * shk, h + Math.cos(tt * 63) * shk, T[2] - d * Math.cos(a), -a, lerp(12 * RAD, Math.atan2(h - 0.4 - ty, d), e));
+  return { bp, rp, T };
 }
 function drawSpeedLines() {
   // 消失点から外へ飛んでいく線（速いほど多く・濃く）
@@ -1410,9 +1532,40 @@ function frame(ts) {
   requestAnimationFrame(frame);
 }
 const perf = { ms: 0 };
+// テスト用：転倒を絵なしで最後まで進めて、動きの記録を返す
+function testCrash(type, rd, px, sizes) {
+  const saveCrash = crash;
+  crash = { type, u: 0, px, pz: 1000, th0: type === 'flip' ? 88 : type === 'nose' ? 2 : 40, roll0: 0, side: px > 0 ? -1 : 1, rollDir: rd, camX0: px, carSpeed: 10,
+    ud: { flip: 0.11, nose: 0.075, hit: 0.045 }[type], fx: { parts: [], marks: [], shake: 0, lastImpact: -1 }, t: 0, uPrev: 0, rag: null };
+  const out = { maxY: 0, airReal: 0, endT: 0, rest: false, bad: false, maxSpin: 0, endPel: null, bikeEnd: null, impacts: 0, path: [] };
+  const dt = 1 / 60; let prevF = null;
+  while (crash.t < 11) {
+    crash.t += dt; crash.uPrev = crash.u; crash.u = Math.min(1, crash.t / 7);
+    if (!crash.rag && crash.u >= crash.ud) crash.rag = ragInit(crash);
+    const g = crash.rag;
+    if (g) {
+      ragAdvance(g, dt, g.landed ? lerp(0.36, 0.7, clamp(g.landT / 1.2, 0, 1)) : 0.36);
+      out.impacts += g.impacts.filter(v => v > 2.2).length;
+      for (const p of g.P) { if (!isFinite(p[0] + p[1] + p[2])) out.bad = true; out.maxY = Math.max(out.maxY, p[1]); }
+      if (!g.landed) out.airReal += dt;
+      const f = ragFrame(g.P).r([0, 1, 0]);
+      if (prevF) out.maxSpin = Math.max(out.maxSpin, Math.acos(clamp(f[0] * prevF[0] + f[1] * prevF[1] + f[2] * prevF[2], -1, 1)) / dt);
+      prevF = f;
+      if (Math.round(crash.t * 60) % 15 === 0) out.path.push([+g.P[2][0].toFixed(1), +g.P[2][1].toFixed(1), +(g.P[2][2] - 1000).toFixed(1)]);
+      if (sizes) { const sv = { W: V.W, H: V.H, F: V.F, cam: V.cam, ctx: V.ctx }; for (const [w, h] of sizes) { const { bp } = crashCamera(w, h, null); for (const [nm, p] of [["head", g.P[0]], ["pelvis", g.P[2]], ["foot", g.P[13]], ["hand", g.P[8]]]) { const q = tc(p); const s = q[2] > 0.3 ? pj(q) : [-9999, -9999]; const m = 4; if (s[0] < -m || s[0] > w + m || s[1] < -m || s[1] > h + m) { out.off = out.off || []; if (out.off.length < 6) out.off.push([w, nm, +crash.t.toFixed(1), Math.round(s[0]), Math.round(s[1])]); out.offN = (out.offN || 0) + 1; } } } Object.assign(V, sv); }
+      if (g.restReal >= 2.0) break;
+    }
+  }
+  out.endT = +crash.t.toFixed(2); out.rest = !!(crash.rag && crash.rag.rest); out.airReal = +out.airReal.toFixed(2);
+  out.endPel = crash.rag.P[2].map((v, i) => +(i === 2 ? v - 1000 : v).toFixed(1)); out.bikeEnd = crashBike(crash.u).pos.map((v, i) => +(i === 2 ? v - 1000 : v).toFixed(1));
+  out.maxY = +out.maxY.toFixed(2); out.maxSpin = +out.maxSpin.toFixed(1);
+  out.finalP = crash.rag.P.map(p => p.slice());
+  crash = saveCrash;
+  return out;
+}
 refreshTitle();
 requestAnimationFrame(frame);
-window.__WR_DEBUG = { get mode() { return mode; }, get run() { return run; }, get store() { return store; }, input, startRun, goTitle, perf, get crash() { return crash; }, crashBike, crashRider, tc, pj, V, renderOnce: () => { const t = performance.now(); render(0.016); return performance.now() - t; } };
+window.__WR_DEBUG = { get mode() { return mode; }, get run() { return run; }, get store() { return store; }, input, startRun, goTitle, perf, get crash() { return crash; }, crashBike, ragInit, testCrash, tc, pj, V, renderOnce: () => { const t = performance.now(); render(0.016); return performance.now() - t; } };
 })();
 </script>
 </body>
